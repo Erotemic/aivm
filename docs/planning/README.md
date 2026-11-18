@@ -36,21 +36,14 @@ Do **not** treat these as interchangeable or approved by being indexed:
 The related requirements can share a decision record later, but a premature
 merged implementation plan would conflate enforcement, privilege, and egress.
 
-## AIVM Secrets research and remediation
+## AIVM Secrets is planned in its own repository
 
-AIVM Secrets lives in a separate experimental sibling project. The AIVM
-source alone cannot establish whether its dated implementation notes are
-current. The following specifications **are not redundant** merely because
-they share terms: the theorem inventory defines end-to-end claims, the modular
-proof architecture describes component proof dependencies, and Garrett
-rollback/clone versus vTPM policies address distinct rollback and key-custody
-boundaries. Preserve these until the sibling repository can be audited.
-
-- [October 2026 remediation plan](aivm-secrets-2026-10-remediation.md)
-- [Formal assurance and refinement plan](aivm-secrets-formal-assurance.md)
-- [Modular proof architecture](aivm-secrets-modular-proof-architecture.md)
-- [Garrett rollback and clone policy](aivm-secrets-garrett-rollback-clone-policy.md)
-- [Garrett vTPM policy](aivm-secrets-garrett-vtpm-policy.md)
+The sibling ``../aivm-secrets`` repository owns broker protocol, identity,
+formal-assurance, and remediation planning. AIVM retains only its
+[optional integration boundary](../reference/aivm-secrets-repository-boundary.md)
+and [operator guide](../source/secrets.rst). The
+[document extraction record](../history/2026-11-secrets-document-extraction.md)
+identifies relocated design and review materials.
 
 ## Candidates and deferred approaches
 

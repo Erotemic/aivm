@@ -11,6 +11,8 @@ operational contracts.
 - [Flexible folder sharing, v0.4](flexible-folder-sharing-v0.4.md) — preserved single-export implementation rationale and unselected backends (current work consolidated under planning)
 - [0.6.0 release review findings](0.6.0-release-review-findings.md)
 
-The other files in this directory preserve AIVM Secrets implementation,
-validation, and identity-lifecycle records. They have not been consolidated
-or moved to the sibling AIVM Secrets repository in this pass.
+The [AIVM Secrets documentation extraction record](2026-11-secrets-document-extraction.md)
+maps the formerly duplicated broker design, historical validations, proof
+plans, and identity-policy documents to the independently maintained
+``../aivm-secrets`` repository. Their original AIVM versions remain in Git
+history; current implementation history is maintained in the sibling project.

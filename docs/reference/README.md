@@ -13,5 +13,7 @@ contracts, rather than future design proposals. The larger system model is in
 - [Operational lifecycle](operational-lifecycle.md)
 - [Pre-0.6 compatibility boundary](pre-0.6-compatibility-boundary.md)
 
-The AIVM Secrets reference contracts in this directory remain separately
-identified. This reorganization does not change their experimental status.
+The [AIVM / aivm-secrets integration boundary](aivm-secrets-repository-boundary.md)
+is maintained here because it governs **AIVM**. The broker's kernel,
+assumptions, issuer API, and operational policy now live in ``../aivm-secrets``;
+see the [extraction record](../history/2026-11-secrets-document-extraction.md).

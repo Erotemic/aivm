@@ -147,14 +147,15 @@ copy the shown commands and perform the equivalent work without AIVM.
   `aivm_secrets`; it must never depend on `aivm` internals. Prefer a
   versioned process protocol over Python-object interfaces. A process
   boundary is necessary but does not make the project production-ready.
-- Do not market or release the experimental secrets implementation as
-  audited or formally verified. Future Rust/Lean work and hardware
-  identity are separate, optional assurance efforts; local broker use
+- Do not market AIVM's optional integration as independently audited or
+  blanket-formally-verified. Selected Rust/Lean proofs exist in the standalone
+  repository, but their precise scope and open assumptions are documented
+  there; they are not an AIVM-wide security endorsement. Local broker use
   needs neither TPM nor a second VM/container.
 - **Read first:** `docs/reference/aivm-secrets-repository-boundary.md`
-  for the binding decision, current coupling inventory, extraction gates
-  and security review requirements. The source-tree cutover to the sibling
-  checkout is complete; this does not authorize broader AIVM integration.
+  for the current AIVM integration policy, adapter ownership and review gates.
+  The standalone repository owns the protocol and proof plans; the source-tree
+  cutover does not authorize broader AIVM integration.
 
 ## Safety Expectations
 - Do not silently broaden VM host-path exposure.
