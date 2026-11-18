@@ -2,9 +2,16 @@
 
 ## Status
 
-Accepted planning direction. This document defines the target architecture for
-multiple trusted host users operating one AIVM-managed libvirt VM on the same
-physical host.
+Accepted design for the shared-machine 0.6 architecture, now substantially
+implemented. This document retains the original target architecture and its
+rationale, including examples from before the current CLI was finalized.
+For *current* commands, scope and recovery use
+[the operational lifecycle](../reference/operational-lifecycle.md),
+[create-or-join contract](../reference/config-init-create-or-join.md),
+and [attachment workflows](../source/workflows.rst).
+
+It describes multiple trusted host users operating one AIVM-managed libvirt VM
+on the same physical host.
 
 This replaces the proposed short-term shadow-config and shared-single-guest-user
 workarounds. Those may be useful for manual recovery, but they are not a product

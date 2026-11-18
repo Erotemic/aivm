@@ -17,7 +17,7 @@ that every follow-up item is closed.
 | `dev/design/future/ci-e2e.md` | [`docs/planning/ci-e2e.md`](../planning/ci-e2e.md) |
 | `dev/design/future/egress-allowlist.md` | [`docs/planning/egress-allowlist.md`](../planning/egress-allowlist.md) |
 | `dev/design/future/external-virtiofsd.md` | [`docs/planning/external-virtiofsd.md`](../planning/external-virtiofsd.md) |
-| `dev/design/future/flexible-folder-sharing.md` | [`docs/planning/flexible-folder-sharing.md`](../planning/flexible-folder-sharing.md) |
+| `dev/design/future/flexible-folder-sharing.md` | Initially `docs/planning/flexible-folder-sharing.md`; now preserved in full as [historical v0.4 rationale](flexible-folder-sharing-v0.4.md), with open alternatives included in [the active backend plan](../planning/external-virtiofsd.md) |
 | `dev/design/future/guest-os-abstraction.md` | [`docs/planning/candidate_ideas/guest-os-abstraction.md`](../planning/candidate_ideas/guest-os-abstraction.md) |
 | `dev/design/future/snapshots-and-clones.md` | [`docs/planning/snapshots-and-clones.md`](../planning/snapshots-and-clones.md) |
 
@@ -26,3 +26,12 @@ paths that existed when those entries were written. The two EMFILE incident
 record sets under `dev/devcheck/` were deliberately not deduplicated in this
 pass because their content differs. Deletion or consolidation of source prose
 requires a separate review.
+
+## Subsequent content-level review (2026-11-18)
+
+The [overlap review](../audits/2026-11-18-document-overlap-review.md)
+supersedes only the first pass's *active classification* for flexible folder
+sharing and chooses the enriched `dev/devcheck/virtiofsd-emfile/` reports as
+canonical. Its original body is preserved under `docs/history/` rather than
+being discarded. Earlier description of duplicate reports being kept is a
+statement about the move-only pass, not their final disposition.

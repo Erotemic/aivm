@@ -2,6 +2,12 @@
 
 Updated: 2026-07-16
 
+> **Archived roadmap snapshot:** Its statement that "this directory contains
+> active" designs described the former `dev/design/future` layout. The
+> current source of truth for active planning is
+> [the planning index](../planning/README.md). Original status and priority
+> descriptions below are preserved as July 2026 evidence.
+
 This directory contains active forward-looking design documents. Completed,
 removed, and superseded implementation plans belong in git history rather than
 this index.
@@ -21,7 +27,7 @@ policy and snapshots are independent of those efforts and of each other.
 
 ## Supporting design notes
 
-- [flexible-folder-sharing.md](../planning/flexible-folder-sharing.md) documents the current
+- [flexible-folder-sharing.md](flexible-folder-sharing-v0.4.md) documents the current
   attachment backends, device-slot scaling, and the unresolved long-lived
   virtiofs file-descriptor problem.
 - [guest-os-abstraction.md](../planning/candidate_ideas/guest-os-abstraction.md) — **Brainstorm; not

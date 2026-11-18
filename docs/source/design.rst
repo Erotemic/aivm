@@ -737,7 +737,7 @@ should be evolved in these areas:
   behavior once implemented in runtime code.
 * Folder sharing backend flexibility:
   evaluate alternatives that scale beyond per-folder virtiofs device-slot
-  limits (see ``docs/planning/flexible-folder-sharing.md``).
+  limits (see ``docs/planning/external-virtiofsd.md``).
 * Guest password handling:
   ``vm.password`` is plaintext in the config store and in generated cloud-init
   ``user-data``, and is therefore visible at ``--verbose 2``. Accepted while
@@ -745,9 +745,12 @@ should be evolved in these areas:
   ``aivm`` targets multi-tenant hosts or long-lived guests. The fix is to
   inject it off the command line, not to redact logs.
 * Long-lived virtiofs FD growth:
-  continue investigating ``virtiofsd`` FD retention/growth on ``shared-root``
-  and ``persistent`` exports. ``dev/devcheck/debug-harness.sh`` is the current
-  evidence-gathering tool, but the root cause is not solved.
+  the guest-side virtiofs guard now prunes ``updatedb`` and applies cache
+  watermarks, including automatic reconciliation by ``aivm vm update``.
+  The underlying libvirt-managed ``virtiofsd`` descriptor-retention mode
+  is still not structurally removed. See ``docs/source/virtiofs.rst`` for
+  current operation, ``dev/devcheck/virtiofsd-emfile/`` for incident evidence,
+  and ``docs/planning/external-virtiofsd.md`` for the proposed future backend.
 
 
 Non-goals

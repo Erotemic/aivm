@@ -254,7 +254,7 @@ Operational guidance:
 * ``aivm vm flush_caches`` remains available as a manual recovery command;
   restart the VM only if flushing is not enough
 * use ``dev/devcheck/debug-harness.sh`` or
-  ``dev/devcheck/virtiofsd_fd_postmortem.py`` to collect host/guest
+  ``dev/devcheck/virtiofsd-emfile/fd_postmortem.py`` to collect host/guest
   evidence when debugging
 
 Attachment mode rules:
