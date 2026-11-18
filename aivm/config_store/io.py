@@ -472,13 +472,12 @@ def load_store(
     return load_config_document(path, logger=logger, io_policy=io_policy).store
 
 
-def inspect_store_for_preview(path: Path) -> Store:
-    """Read store content without locks, recovery, or filesystem changes.
+def inspect_config_document(path: Path) -> LoadedStore:
+    """Read a config document for display or preview without changing disk.
 
-    A preview must not create a store directory or lock file (the normal
-    ``load_store`` does both), and must not replay an interrupted transaction.
-    A concurrent write can invalidate this read, so this is only suitable for
-    planning output, never as authorization for a subsequent mutation.
+    Unlike ``load_config_document``, this does not create a lock, recover a
+    transaction, or initialize a missing store. It is a display-only snapshot:
+    concurrent updates can invalidate it, so never use it to authorize writes.
     """
     root = path.expanduser().resolve()
     transaction = _transaction_dir(root)
@@ -488,7 +487,12 @@ def inspect_store_for_preview(path: Path) -> Store:
             f'exists at {transaction}. Resolve the store transaction before '
             'retrying the preview.'
         )
-    return _load_config_document_unlocked(root).store
+    return _load_config_document_unlocked(root)
+
+
+def inspect_store_for_preview(path: Path) -> Store:
+    """Inspect store content without locks, recovery, or filesystem changes."""
+    return inspect_config_document(path).store
 
 
 def _safe_fragment_stem(name: str) -> str:

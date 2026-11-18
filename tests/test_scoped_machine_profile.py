@@ -291,18 +291,22 @@ def test_config_paths_and_edit_expose_private_profile(
     )
 
 
-def test_machine_config_show_creates_machine_document_not_legacy(
+def test_machine_config_show_does_not_initialize_store(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     from aivm.cli.config.show import ConfigShowCLI
 
     layout = machine_store_layout()
     assert not layout.config_path.exists()
+    before = set(layout.root.iterdir())
     rc = ConfigShowCLI.main(argv=False)
-    assert rc == 0
-    assert load_store(layout.config_path).store_kind == 'machine'
-    assert 'store_kind = "machine"' in layout.config_path.read_text()
-    assert capsys.readouterr().out
+    assert rc == 2
+    assert set(layout.root.iterdir()) == before
+    assert not layout.config_path.exists()
+    captured = capsys.readouterr()
+    assert not captured.out
+    assert 'Config store not initialized' in captured.err
+    assert 'aivm config init' in captured.err
 
 
 def test_machine_store_lints_with_principals(

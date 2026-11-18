@@ -2,21 +2,19 @@
 
 from __future__ import annotations
 
+import shlex
+import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import kwconf
 
 from ...config import dump_toml
 from ...config_store import (
     format_existing_config,
-    load_config_document,
+    inspect_config_document,
 )
-from ...scoped_store import (
-    load_scope_store,
-    resolve_store_scope,
-    save_scope_store,
-)
+from ...scoped_store import resolve_store_scope
 from ...services import cfg_path, load_cfg_with_path
 from ...terminal import highlight_code
 from .._common import _BaseCommand
@@ -30,6 +28,9 @@ class ConfigShowCLI(_BaseCommand):
     ``config.toml``, ``defaults.toml``, ``networks.toml``, and sorted
     ``vms/*.toml`` fragments.
     """
+
+    # Even the shared CLI option lookup must not lock/create the store.
+    _read_only_store: ClassVar[bool] = True
 
     vm: str = kwconf.Value(
         '',
@@ -46,10 +47,25 @@ class ConfigShowCLI(_BaseCommand):
         args = cls.cli(argv=argv, data=kwargs)
         scope = resolve_store_scope(args.config)
         path = scope.store_path
+        loaded = inspect_config_document(path)
+        if not loaded.sources:
+            command = 'aivm config init'
+            if args.config:
+                command += f' --config {shlex.quote(str(path))}'
+            print(
+                f'Config store not initialized: {path}\n'
+                f'Run `{command}` to create it.',
+                file=sys.stderr,
+            )
+            return 2
+
         vm_name = str(args.vm or '').strip()
         if args.resolved or vm_name:
             cfg, resolved_store_path = load_cfg_with_path(
-                args.config, vm_opt=vm_name, host_src=Path.cwd()
+                args.config,
+                vm_opt=vm_name,
+                host_src=Path.cwd(),
+                persist_runtime_defaults=False,
             )
             toml_text = '\n'.join(
                 [
@@ -59,20 +75,7 @@ class ConfigShowCLI(_BaseCommand):
                 ]
             )
         else:
-            loaded = load_config_document(path)
-            if loaded.sources:
-                toml_text = loaded.source_text
-            else:
-                store = load_scope_store(scope)
-                save_scope_store(
-                    scope,
-                    store,
-                    reason='Create empty config document for display.',
-                )
-                loaded = load_config_document(path)
-                toml_text = loaded.source_text or path.read_text(
-                    encoding='utf-8'
-                )
+            toml_text = loaded.source_text
         text = highlight_code(toml_text, lexer_name='toml')
         print(text, end='')
         return 0

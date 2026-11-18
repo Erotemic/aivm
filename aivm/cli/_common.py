@@ -67,7 +67,11 @@ class _BaseCommand(kwconf.Config):
     @classmethod
     def cli(cls, *args: Any, **kwargs: Any) -> Self:  # type: ignore
         parsed = cast(Self, super().cli(*args, **kwargs))
-        preview = bool(getattr(parsed, 'dry_run', False))
+        # Some inspection commands have no --dry-run flag because every
+        # invocation must be read-only, including the settings lookup here.
+        preview = bool(getattr(parsed, 'dry_run', False)) or bool(
+            getattr(cls, '_read_only_store', False)
+        )
         cfg_verbosity = _resolve_cfg_verbosity(
             parsed.config, preview=preview
         )
