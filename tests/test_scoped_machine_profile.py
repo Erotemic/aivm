@@ -148,6 +148,10 @@ def test_machine_create_persists_creator_and_resolves_context(
         'aivm.vm.create_ops.ensure_host_capability',
         lambda *args, **kwargs: None,
     )
+    # This test exercises persisted principal ownership, not live libvirt.
+    monkeypatch.setattr(
+        'aivm.vm.create_ops.domain_is_defined', lambda _name: False
+    )
     monkeypatch.setattr(
         'aivm.vm.create_ops.ensure_network', lambda *args, **kwargs: None
     )
