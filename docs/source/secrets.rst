@@ -1,12 +1,14 @@
-Secret-use sessions (optional integration)
-==========================================
+Experimental secret-use sessions (local development)
+====================================================
 
-``aivm-secrets`` is a **separate** project for allowing VM-resident tools to
-request selected host-mediated provider operations without giving the guest
-its provider credentials. AIVM can optionally start and connect a secret-use
-session during foreground ``aivm ssh``. The component will **always be
-optional**: ordinary AIVM installation, SSH, Code launch, repository
-credentials and VM management do not use or require this broker.
+``aivm-secrets`` is a **separate, unreleased** project under active local
+development. Its aim is to let VM-resident tools request selected
+host-mediated provider operations without giving the guest its provider
+credentials. AIVM contains an experimental opt-in foreground ``aivm ssh``
+integration for developer checkouts; this is **not a supported or generally
+available optional add-on**. The component will **always be optional**:
+ordinary AIVM installation, SSH, Code launch, repository credentials and VM
+management do not use or require the broker.
 
 The Python reference, native Rust implementation, Garrett identity services,
 protocol and formal-assurance work live in the sibling ``../aivm-secrets``
@@ -15,17 +17,18 @@ for current support, policies, limitations, examples and proofs. The
 AIVM-specific contract is in
 ``docs/reference/aivm-secrets-repository-boundary.md``.
 
-The existing AIVM ``--secrets_policy`` session adapter runs the separately
+The existing AIVM ``--secrets_policy`` session adapter invokes a separately
 installed **Python reference broker**; it does not automatically select the
-standalone native Rust service. This opt-in integration has not received an
-independent end-to-end security audit.
+standalone native Rust service. This development-only integration has not
+received an independent end-to-end security audit. The commands below are
+local-development examples, not released installation instructions.
 
-Install and start an explicit session
--------------------------------------
+Local-development session example
+---------------------------------
 
-Install ``aivm-secrets`` separately in a **trusted host environment**, from a
-checkout the guest cannot modify. For example, from the AIVM checkout with a
-sibling project::
+For explicit local testing, install ``aivm-secrets`` separately in a **trusted
+host environment** from a checkout the guest cannot modify. For example,
+from the AIVM checkout with a sibling project::
 
     python -m pip install -e ../aivm-secrets
 
@@ -92,8 +95,9 @@ packages must cause an explicit request to fail rather than weaken the
 requested protection. For the precise AIVM integration rules, see
 ``docs/reference/aivm-secrets-repository-boundary.md``; for current
 implementation and assurance evidence, consult ``../aivm-secrets``.
-Future AIVM adapter work, including possible native-session support and its
-cross-repository test requirements, is tracked in
-``docs/planning/optional-secrets-integration.md``. The native-session
-AIVM flag described by the separate project is not implemented in the
-inspected AIVM source.
+Future AIVM adapter work, including possible native-session support and
+locally run cross-repository compatibility checks, is tracked in
+``docs/planning/optional-secrets-integration.md``. The secrets integration
+tests are optional and intentionally not part of CI while the separate
+project is unreleased. The native-session AIVM flag described by that project
+is not implemented in the inspected AIVM source.

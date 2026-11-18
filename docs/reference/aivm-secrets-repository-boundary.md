@@ -1,12 +1,13 @@
 # Optional AIVM / aivm-secrets integration boundary
 
-**Current AIVM policy (2026-11-18).** The `aivm-secrets` implementation,
-protocol, provider-policy engine, identity authority, assurance work, and
-historical design documents are maintained in the separate sibling
-`../aivm-secrets` repository. AIVM owns only its optional VM integration and
-its behavior when that package is absent. **That separation is permanent:**
-AIVM remains a complete, independent VM manager even when future
-`aivm-secrets` adapters become more capable.
+**Current AIVM policy (2026-11-18).** `aivm-secrets` is an unreleased project
+under active local development, not a supported AIVM add-on. Its
+implementation, protocol, provider-policy engine, identity authority,
+assurance work, and historical design documents are maintained in the
+separate sibling `../aivm-secrets` repository. AIVM owns only the
+experimental opt-in VM integration code and its behavior when that package
+is absent. **That separation is permanent:** AIVM remains a complete,
+independent VM manager even if future adapters become supported.
 
 This supersedes the October pre-extraction plan previously stored at this
 path. The full extraction history and original decisions remain in Git and
@@ -23,12 +24,13 @@ standalone project.
    repository deploy-key/SSH-agent workflows must neither require nor start
    `aivm_secrets` or its cryptographic dependencies. There is no automatic
    broker installation and no mandatory `aivm[secrets]` dependency.
-2. **Only existing explicit opt-ins integrate the projects.** Foreground
-   `aivm ssh --secrets_policy` and the explicitly selected managed-identity
-   commands may invoke separately installed experimental services. Missing
-   extras fail visibly when selected, never falling back to unbound or
-   unmediated credential use. VS Code and detached sessions do not silently
-   acquire a broker.
+2. **Only existing explicit opt-ins integrate the projects.** For local
+   development, foreground `aivm ssh --secrets_policy` and the explicitly
+   selected managed-identity commands may invoke experimental services from
+   a separately installed checkout. These are not a generally available or
+   supported integration. If the selected component is absent, the request
+   fails visibly rather than falling back to unbound or unmediated credential
+   use. VS Code and detached sessions do not silently acquire a broker.
 3. **Separate authority.** The standalone broker owns credential custody,
    provider requests, authorization, audit, token or certificate lifecycle,
    and the scope of security claims. AIVM resolves VM/access-identity facts
@@ -38,8 +40,9 @@ standalone project.
    an in-process Python-object API.
 4. **Future integration is allowed, never implicit.** Existing adapters are
    experimental, opt-in paths. New optional adapters may be added following a
-   reviewed AIVM-side design, a versioned interop contract, and cross-project
-   integration tests. Installation must not activate them. Do not introduce
+   reviewed AIVM-side design, an appropriate interop contract, and explicit
+   local cross-project tests during development. These tests are not a core
+   CI requirement. Installation must not activate them. Do not introduce
    broker state or provider secrets into ordinary AIVM machine state or
    guest bootstrap.
 5. **Broker policy does not confine unrelated guest authority.** An AIVM
@@ -68,7 +71,7 @@ broker back into this repository. Test default imports and missing-extra
 behavior in AIVM; test the broker's policy, assurance ledger, issuer API and
 other implementation contracts in **aivm-secrets**.
 
-## Independent integration review gates
+## Review considerations for future integration support
 
 - Verify normal AIVM operation with `aivm_secrets` unavailable and no secret
   helper/process started by default.
@@ -80,11 +83,12 @@ other implementation contracts in **aivm-secrets**.
 - Do not market an opt-in session as preventing all guest exfiltration or as
   a substitute for VM/network/share isolation.
 
-The active [AIVM optional integration plan](../planning/optional-secrets-integration.md)
-records the compatibility and test matrix, including the existing
-`tests/test_secrets_*` AIVM integration tests and the absence of a
-cross-repository CI job in the inspected snapshot. Normal CI deliberately
-runs without the secrets package and skips optional integration tests.
+The [AIVM optional integration plan](../planning/optional-secrets-integration.md)
+records the compatibility and test matrix. While `aivm-secrets` remains
+unreleased and under local development, its integration tests are optional,
+developer-run checks, **not CI jobs**. Normal AIVM CI runs without the package;
+its separate core-independence checks remain in CI. There is no expectation to
+add integration CI until a later decision to support an optional release.
 
 The standalone secrets project's `docs/aivm-native-session.md` describes a
 potential AIVM-native adapter (`--secrets_native_spec`), but the corresponding

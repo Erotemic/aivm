@@ -1,11 +1,14 @@
 # Optional aivm-secrets integration: AIVM-owned plan and compatibility contract
 
-**Status: active AIVM integration planning; not a broker implementation plan.**
-This is the AIVM side of the permanently optional relationship with the
-separate `aivm-secrets` project. It records what exists in the 2026-11-18
-AIVM source snapshot, what still needs integration work, and which
-cross-repository tests should protect that work. Do not infer that a feature
-is implemented merely because the standalone secrets project documents it.
+**Status: unreleased, local-development integration planning (2026-11-18).**
+`aivm-secrets` is being developed separately and is not yet available as a
+supported AIVM add-on. AIVM contains experimental, explicitly selected
+adapter code, but this is not a release or compatibility promise. The
+component will remain optional permanently. This plan records the AIVM-side
+interfaces and checks to exercise *locally* during development, rather than
+introducing an integration dependency or CI obligation. Do not infer that a
+feature is implemented in AIVM merely because the standalone project
+documents it.
 
 The operational policy is in
 [the AIVM integration boundary](../reference/aivm-secrets-repository-boundary.md).
@@ -45,16 +48,17 @@ judged unnecessary: see the
   network routes remain outside broker policy. Integration must not describe
   broker limits as limits on the guest's total authority.
 
-An optional dependency extra could be evaluated **after** a compatible
-published distribution exists, but must never be a core dependency or be
-included transitively in ordinary/default installs. No such extra exists in
-the inspected AIVM package today.
+An optional dependency extra could be evaluated **after** the component is
+released, but must never be a core dependency or be included transitively in
+ordinary/default installs. No such extra exists in the inspected AIVM package
+today. During local development, any installation is explicit and comes from
+the separately maintained source checkout.
 
 ## What the inspected AIVM source already provides
 
 | Surface | Current AIVM owner | Status |
 | --- | --- | --- |
-| Plain foreground SSH broker | `aivm/cli/vm_connect.py`, `aivm/secrets_transport.py` | Existing explicit `aivm ssh --secrets_policy` adapter, running the separately installed Python reference as a child process |
+| Plain foreground SSH broker | `aivm/cli/vm_connect.py`, `aivm/secrets_transport.py` | Experimental `aivm ssh --secrets_policy` code path for local use with an explicitly installed Python reference; not a released integration |
 | Bound identity SSH transport | `aivm/secrets_identity_transport.py`, `aivm/secrets_identity_vm.py` | Existing experimental `--secrets_identity_root` path; separate explicit enrollment and trust checks |
 | Managed-VM identity operations | `aivm/cli/vm_identity.py`, guest `aivm/rc/guest/guestctl.py` | Existing explicit `aivm vm identity_*` interface; distinct from ordinary AIVM user/access-identity enrollment |
 | Ordinary AIVM startup | `pyproject.toml`, `tests/test_secrets_repository_boundary.py`, `tests/conftest.py` | No secrets dependency; default imports tested without the package; integration test files ignored when it is absent |
@@ -66,11 +70,12 @@ launcher is present or tested in this repository.
 
 ## Decisions to make before a fuller optional integration
 
-1. **Compatibility and installation.** Define which released versions or
-   pinned commits are supported together, how an explicitly selected adapter
-   locates its independent executable, and how it reports an absent or
-   incompatible executable before VM preparation. Do not depend on a user's
-   editable, guest-writable checkout.
+1. **Compatibility and installation.** During local development, record
+   compatible AIVM and secrets source revisions when testing together. If a
+   supported optional release is contemplated, define its version and
+   installation contract. An explicitly selected adapter must locate its
+   independent executable and report an absent or incompatible executable
+   before VM preparation. Do not rely on a guest-writable checkout.
 2. **Process protocol.** Freeze supported command arguments, output schema,
    ready/error/exit semantics, timeout, lifetime/EOF handling, cancellation,
    and version negotiation for each adapter. Avoid assuming Python broker
@@ -97,14 +102,14 @@ launcher is present or tested in this repository.
    not a whole AIVM integration audit. Keep claim and assumption details in
    the secrets repository and give AIVM users a precise link to them.
 
-## Test ownership and acceptance matrix
+## Local test ownership and eventual acceptance
 
 The 2026-11-18 documentation cleanup did **not** remove AIVM's adapter
 runtime tests. It removed four checks confined to the secrets project's
 assumption ledger, policy-file linkage and issuer CLI classification; all
 four are present in the standalone project's test suite.
 
-| Required check | Where it belongs | Existing status / remaining work |
+| Boundary or check | Where it belongs | Current local coverage / later acceptance |
 | --- | --- | --- |
 | Core install and CLI imports work without the secrets package or crypto dependency | AIVM | `tests/test_secrets_repository_boundary.py`; `core_without_secrets` CI job |
 | AIVM package artifacts do not bundle the broker; independent extras do not make it mandatory | AIVM | `tests/test_secrets_repository_boundary.py` |
@@ -112,18 +117,20 @@ four are present in the standalone project's test suite.
 | Python-reference broker startup, guest forwarding, provider effects, authorization denial, audit and session teardown | AIVM integration tests with the separate package installed | `tests/test_secrets_transport.py` and related `tests/test_secrets_*` modules |
 | Managed-VM enrollment, identity binding, renewal, key rotation, principal invalidation and guest-helper compatibility | AIVM integration tests with the separate package installed | `tests/test_secrets_vm_binding.py`, `tests/test_secrets_vm_enrollment_transport.py`, `tests/test_secrets_vm_identity_*`, `tests/test_cli_vm_identity.py` |
 | Broker internals, issuer API policy, assumptions ledger, proof obligations, provider-specific behavior | aivm-secrets | Standalone test suite; do not require AIVM to run it |
-| Versioned AIVM + secrets interoperability, including positive and negative paths | Both project CI workflows | **Gap:** record a version/commit pair and exercise an explicit cross-repository job |
+| AIVM + secrets interoperability, including positive and negative paths | Developer-run cross-repository tests using selected source revisions | **Local-development work only.** Intentionally not in CI; a future release may separately decide whether to automate it |
 | Optional native adapter from the AIVM CLI, live principal revocation and cleanup | AIVM integration tests + separate protocol tests | **Not implemented/verified in this AIVM snapshot** |
 | Real guest isolation and end-to-end behavior of an explicitly selected AIVM session | Joint acceptance on disposable VM | Existing standalone real-VM fixtures are not a substitute for the eventual AIVM CLI acceptance |
 
-**Test execution caveat:** `tests/conftest.py` excludes most
-`test_secrets_*.py`, `test_cli_vm_identity.py`, and the secrets E2E module
-when `aivm_secrets` is not installed. AIVM's ordinary CI deliberately does
-not install that package. Consequently, the integration tests remain in the
-repository but are **not being exercised in ordinary core CI**. When the
-optional integration becomes a supported feature, add a separately triggered
-or separately provisioned integration job with compatible, pinned revisions;
-leave the secrets-free core job in place.
+**Current test policy (unreleased local development):** All
+`aivm-secrets` **integration** tests are optional and run explicitly by the
+developer, not in CI. `tests/conftest.py` excludes most `test_secrets_*.py`,
+`test_cli_vm_identity.py`, and the secrets E2E module when `aivm_secrets` is
+not installed. Ordinary AIVM CI intentionally does not install it. The
+`core_without_secrets` CI job and `tests/test_secrets_repository_boundary.py`
+are different: they protect *core AIVM's independence* and do not exercise
+the unreleased integration. There is no current task to add cross-repository
+integration CI; whether to add it can be decided if a supported optional
+release is pursued.
 
 Do not delete AIVM-owned adapter tests simply because a similarly named test
 exists in the secrets repository: tests of the AIVM CLI, machine-store

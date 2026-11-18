@@ -39,8 +39,11 @@ merged implementation plan would conflate enforcement, privilege, and egress.
 ## Optional AIVM / aivm-secrets integration
 
 The [AIVM-side optional integration plan](optional-secrets-integration.md)
-tracks compatibility, independent installation, future native-session work,
-and the cross-repository test matrix. **The integration will remain optional.**
+tracks experimental interfaces, independent installation, future native-session
+work, and local cross-repository test coverage. **`aivm-secrets` is unreleased,
+under local development, and will remain optional.** Integration tests are
+currently developer-run and intentionally excluded from CI; the separate
+core-independence check remains in AIVM CI.
 The [integration boundary](../reference/aivm-secrets-repository-boundary.md)
 is the current AIVM policy, and the [operator guide](../source/secrets.rst)
 documents existing opt-in commands.

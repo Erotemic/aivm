@@ -128,22 +128,25 @@ copy the shown commands and perform the equivalent work without AIVM.
   destination without leaking the secret material.
 
 ## Experimental secrets project boundary (mandatory)
-- `aivm_secrets` is an experimental, unaudited credential broker and identity
-  project. Its standalone repository lives in the sibling `../aivm-secrets`
-  checkout with preserved Git attribution. AIVM no longer vendors the
-  `aivm_secrets/` Python package. Developers may separately install the
-  unpublished package from that sibling checkout for explicit opt-in tests.
-  Never bundle it in AIVM's ordinary wheel or introduce mandatory dependencies.
+- `aivm_secrets` is an **unreleased**, experimental, unaudited credential
+  broker and identity project under local development. Its standalone
+  repository lives in the sibling `../aivm-secrets` checkout with preserved
+  Git attribution. AIVM no longer vendors the `aivm_secrets/` Python package.
+  Developers may separately install it from that checkout for explicit local
+  tests; it is not a supported AIVM add-on. Never bundle it in AIVM's ordinary
+  wheel or introduce mandatory dependencies.
 - Do **not** introduce non-optional dependencies on `aivm_secrets`,
   cryptography for secrets, broker processes, CA/identity state, TPM, or
   OAuth in ordinary AIVM packaging, imports, CLI initialization, VM
   lifecycle, SSH/code launch, guest provisioning or machine-store schema.
   Normal AIVM must work when `aivm_secrets` cannot be imported.
 - The existing explicitly selected secret-session/managed-identity adapters
-  remain experimental. Future adapters are permitted only through an explicit,
-  reviewed *optional* integration plan, with pinned cross-project compatibility
-  tests. Installation alone never enables secrets. Missing extras fail clearly
-  when selected; never broaden credentials or silently fall back.
+  remain experimental. Future adapters require an explicit, reviewed *optional*
+  integration plan and developer-run cross-project compatibility tests against
+  selected revisions. **Integration tests remain opt-in and off CI during
+  local development**; do not make the sibling checkout a core CI prerequisite.
+  Installation alone never enables secrets. Missing extras fail clearly when
+  selected; never broaden credentials or silently fall back.
 - Keep the implementation and all authorization decisions in
   `aivm_secrets`; it must never depend on `aivm` internals. Prefer a
   versioned process protocol over Python-object interfaces. A process
