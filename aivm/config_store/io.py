@@ -472,6 +472,25 @@ def load_store(
     return load_config_document(path, logger=logger, io_policy=io_policy).store
 
 
+def inspect_store_for_preview(path: Path) -> Store:
+    """Read store content without locks, recovery, or filesystem changes.
+
+    A preview must not create a store directory or lock file (the normal
+    ``load_store`` does both), and must not replay an interrupted transaction.
+    A concurrent write can invalidate this read, so this is only suitable for
+    planning output, never as authorization for a subsequent mutation.
+    """
+    root = path.expanduser().resolve()
+    transaction = _transaction_dir(root)
+    if transaction.exists():
+        raise AIVMError(
+            f'Cannot preview AIVM store {root}: an unfinished transaction '
+            f'exists at {transaction}. Resolve the store transaction before '
+            'retrying the preview.'
+        )
+    return _load_config_document_unlocked(root).store
+
+
 def _safe_fragment_stem(name: str) -> str:
     """Return a conservative filename stem for a config fragment."""
     stem = re.sub(r'[^A-Za-z0-9_.-]+', '_', name.strip())

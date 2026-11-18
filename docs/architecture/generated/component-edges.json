@@ -599,6 +599,12 @@
           "path": "aivm/attachments/session.py"
         },
         {
+          "imported": "aivm.scoped_store",
+          "importer": "aivm.attachments.session",
+          "occurrences": 1,
+          "path": "aivm/attachments/session.py"
+        },
+        {
           "imported": "aivm.services",
           "importer": "aivm.attachments.session",
           "occurrences": 2,
@@ -2350,6 +2356,12 @@
         },
         {
           "imported": "aivm.config_store.io",
+          "importer": "aivm.legacy.pre_0_6_0.selection",
+          "occurrences": 1,
+          "path": "aivm/legacy/pre_0_6_0/selection.py"
+        },
+        {
+          "imported": "aivm.user_paths",
           "importer": "aivm.legacy.pre_0_6_0.selection",
           "occurrences": 1,
           "path": "aivm/legacy/pre_0_6_0/selection.py"

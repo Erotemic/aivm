@@ -18,6 +18,7 @@ from ..config_store import (
     find_attachment_for_vm,
     find_attachments_for_vm,
     load_store,
+    inspect_store_for_preview,
     remove_attachment,
     update_store,
     upsert_attachment,
@@ -29,6 +30,7 @@ from ..firewall import ensure_firewall_ready
 from ..fs_identity import FilesystemIdentity, directory_identity
 from ..host import HostCapability, ensure_host_capability
 from ..net import ensure_network
+from ..scoped_store import resolve_store_scope
 from ..services import (
     PreparedSession,
     maybe_offer_create_ssh_identity,
@@ -1061,6 +1063,21 @@ def _prepare_attached_session(
         raise AIVMError(
             f'Aborted: declined to attach sensitive path {host_src}.'
         )
+
+    # The normal context loader takes a writable store lock, including on a
+    # missing store. Preview a first VM before entering that path so resolving
+    # a missing VM cannot create a configuration directory or lock file.
+    if dry_run and bootstrap_missing_vm is not None:
+        preview_scope = resolve_store_scope(config_opt)
+        preview_store = inspect_store_for_preview(preview_scope.store_path)
+        if not preview_store.vms:
+            bootstrap_missing_vm(
+                RuntimeError(
+                    f'No VM definitions found in config store: '
+                    f'{preview_scope.store_path}. Run `aivm config init` '
+                    'then `aivm vm create` first.'
+                )
+            )
 
     try:
         context, cfg_path = resolve_context_for_code(
