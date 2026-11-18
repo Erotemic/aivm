@@ -14,6 +14,8 @@ contracts, rather than future design proposals. The larger system model is in
 - [Pre-0.6 compatibility boundary](pre-0.6-compatibility-boundary.md)
 
 The [AIVM / aivm-secrets integration boundary](aivm-secrets-repository-boundary.md)
-is maintained here because it governs **AIVM**. The broker's kernel,
+is maintained here because it governs **AIVM**. AIVM's forward-looking
+[optional integration and compatibility plan](../planning/optional-secrets-integration.md)
+remains in planning. The broker's kernel,
 assumptions, issuer API, and operational policy now live in ``../aivm-secrets``;
 see the [extraction record](../history/2026-11-secrets-document-extraction.md).

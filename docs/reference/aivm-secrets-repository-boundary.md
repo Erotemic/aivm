@@ -4,7 +4,9 @@
 protocol, provider-policy engine, identity authority, assurance work, and
 historical design documents are maintained in the separate sibling
 `../aivm-secrets` repository. AIVM owns only its optional VM integration and
-its behavior when that package is absent.
+its behavior when that package is absent. **That separation is permanent:**
+AIVM remains a complete, independent VM manager even when future
+`aivm-secrets` adapters become more capable.
 
 This supersedes the October pre-extraction plan previously stored at this
 path. The full extraction history and original decisions remain in Git and
@@ -34,10 +36,12 @@ standalone project.
    make independent credential-policy decisions or import broker internals
    during normal startup. A versioned process/wire contract is preferred over
    an in-process Python-object API.
-4. **No expansion of the integration surface by implication.** Existing
-   adapters are temporary, opt-in exceptions; any new boundary must be
-   separately reviewed. In particular, don't introduce broker state or
-   provider secrets into the ordinary AIVM machine store or guest bootstrap.
+4. **Future integration is allowed, never implicit.** Existing adapters are
+   experimental, opt-in paths. New optional adapters may be added following a
+   reviewed AIVM-side design, a versioned interop contract, and cross-project
+   integration tests. Installation must not activate them. Do not introduce
+   broker state or provider secrets into ordinary AIVM machine state or
+   guest bootstrap.
 5. **Broker policy does not confine unrelated guest authority.** An AIVM
    guest may separately have SSH deploy keys, a forwarded agent, writable
    host folders, or network access. A broker policy constrains operations
@@ -75,6 +79,17 @@ other implementation contracts in **aivm-secrets**.
   boundary using independent project versions.
 - Do not market an opt-in session as preventing all guest exfiltration or as
   a substitute for VM/network/share isolation.
+
+The active [AIVM optional integration plan](../planning/optional-secrets-integration.md)
+records the compatibility and test matrix, including the existing
+`tests/test_secrets_*` AIVM integration tests and the absence of a
+cross-repository CI job in the inspected snapshot. Normal CI deliberately
+runs without the secrets package and skips optional integration tests.
+
+The standalone secrets project's `docs/aivm-native-session.md` describes a
+potential AIVM-native adapter (`--secrets_native_spec`), but the corresponding
+AIVM flag and `aivm/secrets_native.py` are **not present** in the inspected
+AIVM source. It must not be represented as an implemented AIVM command.
 
 The original extraction-stage decision and its historical test/implementation
 inventory belong to the **aivm-secrets** repository, not this AIVM contract.

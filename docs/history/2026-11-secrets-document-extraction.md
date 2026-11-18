@@ -53,7 +53,11 @@ rather than treating a historical snapshot as current guidance.
   AIVM's independent/default-install and explicitly selected adapter policy.
   The *historical extraction proposal* is preserved upstream and in Git.
 - [`docs/source/secrets.rst`](../source/secrets.rst): a concise AIVM-owned
-  integration guide for the existing opt-in foreground SSH adapter. The
+  integration guide for the existing opt-in foreground SSH adapter.
+- [`docs/planning/optional-secrets-integration.md`](../planning/optional-secrets-integration.md):
+  the AIVM-owned forward plan and compatibility test matrix for a permanently
+  optional integration. It tracks future native adapter work; AIVM does not
+  duplicate the standalone broker's design. The
   detailed broker/OAuth/identity/proof guide lives in `aivm-secrets`.
 - `docs/examples/aivm-secrets-*.json`: **nine copied example manifests**
   are retained temporarily because AIVM's current compatibility tests read

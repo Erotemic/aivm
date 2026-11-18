@@ -139,10 +139,11 @@ copy the shown commands and perform the equivalent work without AIVM.
   OAuth in ordinary AIVM packaging, imports, CLI initialization, VM
   lifecycle, SSH/code launch, guest provisioning or machine-store schema.
   Normal AIVM must work when `aivm_secrets` cannot be imported.
-- Existing explicitly selected secret-session/managed-identity adapters
-  may continue as **temporary experimental exceptions** in this branch.
-  Do not add new AIVM integration surfaces; missing extras fail clearly
-  only when selected. Do not broaden credentials or silently fall back.
+- The existing explicitly selected secret-session/managed-identity adapters
+  remain experimental. Future adapters are permitted only through an explicit,
+  reviewed *optional* integration plan, with pinned cross-project compatibility
+  tests. Installation alone never enables secrets. Missing extras fail clearly
+  when selected; never broaden credentials or silently fall back.
 - Keep the implementation and all authorization decisions in
   `aivm_secrets`; it must never depend on `aivm` internals. Prefer a
   versioned process protocol over Python-object interfaces. A process
@@ -152,10 +153,11 @@ copy the shown commands and perform the equivalent work without AIVM.
   repository, but their precise scope and open assumptions are documented
   there; they are not an AIVM-wide security endorsement. Local broker use
   needs neither TPM nor a second VM/container.
-- **Read first:** `docs/reference/aivm-secrets-repository-boundary.md`
-  for the current AIVM integration policy, adapter ownership and review gates.
-  The standalone repository owns the protocol and proof plans; the source-tree
-  cutover does not authorize broader AIVM integration.
+- **Read first:** `docs/reference/aivm-secrets-repository-boundary.md` for
+  the mandatory integration boundary and
+  `docs/planning/optional-secrets-integration.md` for the active AIVM-owned
+  integration and test plan. The standalone repository owns protocol, security
+  and proof plans. AIVM must remain fully functional without it, permanently.
 
 ## Safety Expectations
 - Do not silently broaden VM host-path exposure.

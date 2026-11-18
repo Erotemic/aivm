@@ -4,8 +4,9 @@ Secret-use sessions (optional integration)
 ``aivm-secrets`` is a **separate** project for allowing VM-resident tools to
 request selected host-mediated provider operations without giving the guest
 its provider credentials. AIVM can optionally start and connect a secret-use
-session during foreground ``aivm ssh``. Ordinary AIVM installation, SSH,
-Code launch, repository credentials and VM management do not use this broker.
+session during foreground ``aivm ssh``. The component will **always be
+optional**: ordinary AIVM installation, SSH, Code launch, repository
+credentials and VM management do not use or require this broker.
 
 The Python reference, native Rust implementation, Garrett identity services,
 protocol and formal-assurance work live in the sibling ``../aivm-secrets``
@@ -91,3 +92,8 @@ packages must cause an explicit request to fail rather than weaken the
 requested protection. For the precise AIVM integration rules, see
 ``docs/reference/aivm-secrets-repository-boundary.md``; for current
 implementation and assurance evidence, consult ``../aivm-secrets``.
+Future AIVM adapter work, including possible native-session support and its
+cross-repository test requirements, is tracked in
+``docs/planning/optional-secrets-integration.md``. The native-session
+AIVM flag described by the separate project is not implemented in the
+inspected AIVM source.

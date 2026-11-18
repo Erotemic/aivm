@@ -36,14 +36,19 @@ Do **not** treat these as interchangeable or approved by being indexed:
 The related requirements can share a decision record later, but a premature
 merged implementation plan would conflate enforcement, privilege, and egress.
 
-## AIVM Secrets is planned in its own repository
+## Optional AIVM / aivm-secrets integration
 
-The sibling ``../aivm-secrets`` repository owns broker protocol, identity,
-formal-assurance, and remediation planning. AIVM retains only its
-[optional integration boundary](../reference/aivm-secrets-repository-boundary.md)
-and [operator guide](../source/secrets.rst). The
+The [AIVM-side optional integration plan](optional-secrets-integration.md)
+tracks compatibility, independent installation, future native-session work,
+and the cross-repository test matrix. **The integration will remain optional.**
+The [integration boundary](../reference/aivm-secrets-repository-boundary.md)
+is the current AIVM policy, and the [operator guide](../source/secrets.rst)
+documents existing opt-in commands.
+
+The sibling `../aivm-secrets` repository owns broker protocol, identity,
+formal-assurance, remediation and their internal tests. The
 [document extraction record](../history/2026-11-secrets-document-extraction.md)
-identifies relocated design and review materials.
+identifies the design/history counterparts retained there.
 
 ## Candidates and deferred approaches
 
