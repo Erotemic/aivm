@@ -13,6 +13,11 @@ Implemented behavior and operational contracts belong under
 [`../history/`](../history/README.md). The original July 2026 future-design
 roadmap is preserved [here](../history/2026-07-future-design-roadmap.md).
 
+## Current UX and code-quality work
+
+The [UX and code-quality reassessment](../audits/2026-11-18-ux-code-quality-reassessment.md)
+lists remaining correctness, multi-user, and maintainability work.
+
 ## Forward-looking AIVM designs
 
 | Subject | Document | Status recorded in document |

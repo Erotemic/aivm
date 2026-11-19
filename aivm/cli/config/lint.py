@@ -6,7 +6,7 @@ import sys
 import tomllib
 from dataclasses import fields
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, ClassVar, cast
 
 from ...config import (
     FirewallConfig,
@@ -23,7 +23,7 @@ from ...config_store import (
     AttachmentEntry,
     CredentialEntry,
     PrincipalEntry,
-    load_config_document,
+    inspect_config_document,
     split_source_paths,
 )
 from ...credentials.schema import (
@@ -47,12 +47,14 @@ from .._common import _BaseCommand
 class ConfigLintCLI(_BaseCommand):
     """Lint config store for unknown/unused keys and sections."""
 
+    _read_only_store: ClassVar[bool] = True
+
     @classmethod
     def main(cls, argv: bool = True, **kwargs: Any) -> int:
         args = cls.cli(argv=argv, data=kwargs)
         path = cfg_path(args.config)
         try:
-            loaded = load_config_document(path)
+            loaded = inspect_config_document(path)
         except GuestToolConfigError:
             # A broken [tools] value stops the store parser before lint gets
             # a chance to run. Reporting exactly this kind of problem is
@@ -70,7 +72,7 @@ class ConfigLintCLI(_BaseCommand):
         else:
             sources = loaded.sources
             layout = loaded.layout
-            source_text = loaded.source_text or path.read_text(encoding='utf-8')
+            source_text = loaded.source_text
         if not sources:
             print(f'Config store not found: {path}', file=sys.stderr)
             return 2
