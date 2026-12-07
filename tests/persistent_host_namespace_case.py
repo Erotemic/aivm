@@ -16,6 +16,8 @@ if os.readlink('/proc/self/ns/mnt') == sys.argv[2]:
     raise RuntimeError('regression requires an isolated mount namespace')
 helper_path = pathlib.Path(sys.argv[1])
 spec = importlib.util.spec_from_file_location('helper', helper_path)
+if spec is None or spec.loader is None:
+    raise ImportError(f'Cannot load replay helper: {helper_path}')
 helper = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(helper)
 with tempfile.TemporaryDirectory(prefix='aivm-mount-regression-') as tmp:
@@ -40,7 +42,9 @@ with tempfile.TemporaryDirectory(prefix='aivm-mount-regression-') as tmp:
     try:
         assert replay('--prune-stale') == 0
         for rec in records:
-            src = pathlib.Path(rec['source_dir'])
+            source_dir = rec['source_dir']
+            assert isinstance(source_dir, str)
+            src = pathlib.Path(source_dir)
             dst = drive / src.name
             shutil.copytree(src, dst)
             (dst / 'old').unlink()
