@@ -345,7 +345,7 @@ def _toml_escape(s: str) -> str:
 
 def agent_vm_config_asdict(cfg: AgentVMConfig) -> dict[str, object]:
     """Serialize config while preserving the flat registry-backed tools table."""
-    d = asdict(cfg)
+    d: dict[str, object] = {**asdict(cfg)}
     d['tools'] = cfg.tools.as_flat_dict()
     return d
 

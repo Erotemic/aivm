@@ -363,7 +363,7 @@ def _requested_persistent_export_is_ready(
         )
         if len(desired) != 1 or not desired[0].enabled:
             return False
-        expected = asdict(desired[0])
+        expected: dict[str, object] = {**asdict(desired[0])}
         # JSON turns the canonical tuple of aliases into a list.
         expected['host_lexical_paths'] = list(desired[0].host_lexical_paths)
         if approved_records != [expected]:
