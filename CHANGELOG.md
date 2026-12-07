@@ -11,6 +11,10 @@ We aim to adhere to [semantic versioning](https://semver.org/spec/v2.0.0.html).
   call sites and retain the existing visibility and approval rules.
 
 ### Compact operator transcript
+* Defer successful routine local read-only probes in automatic plans to DEBUG,
+  including all-routine-read step headings. Keep complete approval and dry-run
+  previews, privileged and nonroutine commands, and nonzero observations
+  visible. Preserve numbered execution records and full diagnostics at -vv.
 * Distinguish step headings, concrete command lines, execution results, and
   approval/preview notices using terminal colors without altering plain-text
   transcripts or the existing verbosity policy.

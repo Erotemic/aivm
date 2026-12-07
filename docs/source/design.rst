@@ -167,6 +167,11 @@ Observability
   visibility policy. ``-vv`` restores timestamps, source locations, full
   execution lines and elided arguments. Approval and dry-run semantics are
   unchanged.
+* Automatically approved plans defer successful routine local read-only
+  probes, including all-read step headings, to DEBUG. Mixed plans keep their
+  original command numbers and note the count of deferred previews. A nonzero
+  observation still shows its command and status at normal verbosity. All
+  commands remain visible before an interactive approval prompt or in dry-run.
 * Interactive transcripts use bold step headings, cyan command lines, green
   zero exit codes, and yellow nonzero exit codes, dry-run markers and approval
   notices. Color does not encode additional information: a tolerated nonzero
@@ -263,8 +268,8 @@ Intent stack semantics
 * Resolve this role when the immutable request is declared, not when it is
   previewed, approved or executed. Deferred requests must not acquire a
   different role if the intent stack changes. The resolved role is shared by
-  approval, visibility and probe-cache invalidation. The existing policy
-  tables operate on that role; their visibility and approval rules are unchanged.
+  approval, visibility and probe-cache invalidation. Visibility is a
+  separate presentation decision; it does not change approval or cache rules.
 * A role is a reviewed statement of intended effect, not a sandbox guarantee.
   In particular, existing SSH readiness probes use ``accept-new`` and may
   populate ``known_hosts``. Do not further suppress SSH trust diagnostics or
@@ -274,7 +279,9 @@ Plan and approval semantics
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 * A plan is the normal approval/logging unit for one user-meaningful step.
-* Plans should preview command summaries before execution.
+* Plans preview command summaries before execution. Only automatic plans may
+  defer eligible routine read-only previews to DEBUG; prompts and dry runs
+  show every planned command.
 * Grouped approval does not widen privileges beyond the commands listed in the
   approved plan preview.
 * Read-only sudo plans may still auto-approve by policy; mutating sudo plans
@@ -303,8 +310,10 @@ collapsed into one:
 **Is it confirmable?**
   Must the user interactively approve it before it runs?
 
-``--yes`` / ``--yes-sudo`` answer the second question only. No flag, mode, or
-setting suppresses the first.
+``--yes`` / ``--yes-sudo`` waive confirmation, never visibility of
+consequential operations. A plan not requiring a confirmation prompt can
+present routine reads at DEBUG instead of INFO; the full preview is still
+available at ``-vv``.
 
 Secrets are kept out of arguments, not out of logs
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -360,20 +369,33 @@ sudo op, even if we know what the program being called is. Merely invoking sudo
 on the command line is strong enough of a thing that it needs to be called out.
 Do not reduce this rule to effect alone.
 
-Only a read that escalates no host privilege is held back for ``--verbose 2``.
-Nothing is ever discarded: raising verbosity reveals every command, plus the
-literal text of any payload the log abbreviated.
+Only a read that escalates no host privilege is eligible for deferral to
+``--verbose 2``. Raising verbosity reveals every command, plus the literal
+text of any payload the log abbreviated.
 
-The exhaustive statement of this policy is
-``dev/design/programatic/command_policy.py``. The tables below are the
-human-readable summary; that file is the authority, because it encodes the
-rules as predicates and then forces the **entire** predicate cross-product, so
-every exception is visible as a row rather than implied by prose. Running it
-with no arguments prints the full report; ``command_policy.py csv --table=...``
-emits any single table for machine reading.
+For plans, the more conservative presentation rule in
+``CommandManager._routine_plan_read`` additionally requires a declared read,
+no requested sudo, captured output, no user-driven session or nonempty input,
+no elided/oversized arguments, and a recognized local probe executable.
+The locale-pin wrapper ``env LC_ALL=C`` is recognized; other wrappers,
+SSH and other transports, and shell scripts remain visible. Executable names
+are only a presentation safeguard: they cannot classify a write as a read.
+An automatic all-routine-read step has its heading, preview and successful
+execution at DEBUG. In a mixed automatic step, the INFO preview retains the
+original ordinals and states how many routine reads are deferred. Visible
+previewed commands retain their INFO execution markers and statuses. A
+late-added visible command prints its complete execution line. A deferred
+nonzero result is shown with the concrete command and status; a tolerated
+nonzero is not necessarily an error. Checked failures, launch errors,
+timeouts and signal termination remain visible. Existing standalone read
+visibility is unchanged.
 
-Change the policy there first. The prose here is a view of it, not a second
-source of truth.
+The programmatic design report ``dev/design/programatic/command_policy.py``
+models approval and role derivation. Its ``render_plan_preview`` flag means a
+preview exists, not that every item appears at INFO; the report does not model
+per-item presentation or mixed-plan execution. The runtime manager and its
+regression tests define those details. Running the report with no arguments
+prints its tables; ``command_policy.py csv --table=...`` emits a single table.
 
 Classification axes
 ^^^^^^^^^^^^^^^^^^^
@@ -418,8 +440,9 @@ Inspectability
 Policy table: visibility
 ^^^^^^^^^^^^^^^^^^^^^^^^
 
-Rows are evaluated in order; the first match decides. No flag or setting
-changes this table.
+Rows summarize the baseline execution policy; the conservative plan-specific
+preview rules above apply in addition. Rows are evaluated in order; the first
+match decides.
 
 .. list-table::
    :header-rows: 1

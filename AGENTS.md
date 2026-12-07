@@ -118,7 +118,8 @@ copy the shown commands and perform the equivalent work without AIVM.
 - Keep INFO useful for imitation: show the exact executable, meaningful
   arguments, privilege boundary, and relevant paths. DEBUG/TRACE may add hashes,
   transport details, generated content, and literal elided payloads, but should
-  not be the only place where the user can discover what operation AIVM chose.
+  not be the only place where the user can discover what consequential
+  operation AIVM chose.
 - Classify command effects at their call sites. `check=False` means a nonzero
   exit is tolerated, not that the command is read-only; sudo and ownership
   likewise do not determine effect. Mark mutations (including guest scripts
@@ -133,6 +134,13 @@ copy the shown commands and perform the equivalent work without AIVM.
   it at execution using the ordinary visibility policy. A preview is not an
   execution record. Preserve full execution lines and source locations at
   DEBUG/TRACE, and never compress away failures or approval prompts.
+- In plans that need no confirmation, successful routine local read-only
+  probes may be deferred to DEBUG (`-vv`). The command manager owns this
+  conservative presentation policy; do not add ad-hoc quiet flags to call
+  sites. Keep privileged, interactive, transport, script, unknown and
+  payload-eliding commands visible in plans. If a deferred probe returns
+  nonzero, show its command and status (without treating a tolerated status
+  as an error). Interactive approval and dry-run previews remain complete.
 - When generated files or helper programs are part of the operation, make their
   installed location discoverable and keep their update/install commands
   visible. Users should be able to inspect the exact code AIVM asks root or a

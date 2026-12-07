@@ -490,7 +490,13 @@ def test_shared_root_host_bind_prompts_once_per_privileged_step(
     )
 
     assert prompts == ['Approve this step? [y]es/[a]ll/[s]how/[N]o: ']
-    assert 'Step: Inspect shared-root host bind state' in messages
+    # The routine unprivileged preview is deferred, but its no-match result
+    # remains visible and explains why the subsequent bind is necessary.
+    assert 'Step: Inspect shared-root host bind state' not in messages
+    assert any(
+        msg.startswith('EXIT [1] Inspect shared-root host bind state: 1 (unchecked)\nfindmnt ')
+        for msg in messages
+    )
     assert 'Step: Prepare host bind targets' in messages
     headings = [m.split('\n', 1)[0].removesuffix(' (read-only)') for m in messages]
     assert '  [1] Create shared-root parent directory' in headings
@@ -732,9 +738,17 @@ def test_shared_root_vm_mapping_uses_named_steps_and_per_step_prompts(
     )
 
     assert prompts == ['Approve this step? [y]es/[a]ll/[s]how/[N]o: ']
-    # One inspect step covers both the unprivileged read and its internal
-    # sudo escalation; the old separate privileged-inspect step is gone.
-    assert 'Step: Inspect shared-root VM mapping' in messages
+    # The unprivileged preview is deferred. The nonzero observation and
+    # late-added privileged fallback must both still be visible.
+    assert 'Step: Inspect shared-root VM mapping' not in messages
+    assert any(
+        msg.startswith('EXIT [1] Inspect shared-root VM mapping: 1 (unchecked)\nenv LC_ALL=C virsh ')
+        for msg in messages
+    )
+    assert (
+        'RUN [2] Inspect shared-root VM mapping:\n'
+        'sudo env LC_ALL=C virsh -c qemu:///system dumpxml vm-shared-root-map'
+    ) in messages
     assert 'Step: Ensure VM virtiofs mapping' in messages
     headings = [m.split('\n', 1)[0].removesuffix(' (read-only)') for m in messages]
     assert (

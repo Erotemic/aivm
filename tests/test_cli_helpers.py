@@ -379,7 +379,8 @@ mgr = CommandManager(yes=True)
 with patch('aivm.commands.os.geteuid', return_value=0), \
      patch('aivm.commands.subprocess.run', side_effect=[CompletedProcess([], 3, '', ''), CompletedProcess([], 0, '', '')]):
     with mgr.step('Reconcile <red>literal</red>'):
-        mgr.submit(['findmnt', '<red>literal</red>'], role='read',
+        # A sudo-requesting read stays visible in a plan, even as root.
+        mgr.submit(['findmnt', '<red>literal</red>'], sudo=True, role='read',
                    check=False, summary='Inspect export')
         mgr.submit(['mount', '--bind', '/source', '/export'], role='modify')
 # Unprivileged read results may be DEBUG-only. Exercise a visible nonzero.

@@ -491,6 +491,7 @@ class PlannedCommand:
     # Presentation state only. A compact RUN marker can refer back to a
     # preview only if the actual shell command still matches it exactly.
     previewed_raw_command: str | None = None
+    previewed_at_info: bool = False
 
 
 @dataclass
@@ -1889,7 +1890,10 @@ class CommandManager:
             self._reject_sudo_if_forbidden(
                 item.request.cmd, needs_sudo=item.request.sudo
             )
-        self._render_plan_preview(plan, _stacklevel=_stacklevel + 1)
+        needs_approval = self._plan_needs_approval(plan)
+        self._render_plan_preview(
+            plan, full=needs_approval, _stacklevel=_stacklevel + 1
+        )
         readonly_autoapproved_sudo = [
             item
             for item in plan.commands
@@ -1899,7 +1903,7 @@ class CommandManager:
         ]
         if (
             readonly_autoapproved_sudo
-            and not self._plan_needs_approval(plan)
+            and not needs_approval
             and not (self.yes or self.yes_sudo or self._approve_all_remaining)
         ):
             if self.sudo_authentication_required():
@@ -1907,7 +1911,7 @@ class CommandManager:
             plan.approved = True
             plan.approved_command_count = len(plan.commands)
             return
-        if not self._plan_needs_approval(plan):
+        if not needs_approval:
             plan.approved = True
             plan.approved_command_count = len(plan.commands)
             return
@@ -1938,12 +1942,44 @@ class CommandManager:
                 return
             raise UserDeclinedError('Aborted by user.')
 
+    def _routine_plan_read(self, spec: CommandRequest) -> bool:
+        """Whether an already classified read may be deferred in a plan.
+
+        Limit the new suppression to familiar local inspection executables.
+        This is a presentation guard, not a second effect classifier: a
+        write stays visible even if it uses one of these programs. Preserve
+        previews of SSH/other transports (which may enroll host keys), shell
+        scripts, unknown wrappers, privileged and interactive commands, and
+        commands with elided arguments. Long-running checksum work also
+        remains visible. Recognize the existing runtime locale-pin wrapper.
+        """
+        if (
+            self._effective_role(spec) != 'read'
+            or spec.sudo
+            or spec.user_driven
+            or not spec.capture
+            or spec.input_text not in (None, '')
+            or any(
+                isinstance(part, Elided) or len(part) > PREVIEW_ARG_MAX_LEN
+                for part in spec.cmd
+            )
+        ):
+            return False
+        argv = tuple(spec.cmd)
+        if argv[:2] == ('env', 'LC_ALL=C'):
+            argv = argv[2:]
+        return bool(argv) and os.path.basename(argv[0]) in {
+            'virsh', 'findmnt', 'mountpoint', 'stat', 'test', 'ip',
+            'getfacl', 'qemu-img', 'readlink',
+        }
+
     def _render_plan_preview(
-        self, plan: CommandPlan, *, _stacklevel: int = 1
+        self, plan: CommandPlan, *, full: bool = False, _stacklevel: int = 1
     ) -> None:
-        """Log a concise preview of the commands contained in ``plan``."""
+        """Render full approval/dry-run previews, or a compact automatic one."""
         pending = [
-            (idx, item)
+            (idx, item, not (full or self.dry_run)
+             and self._routine_plan_read(item.request))
             for idx, item in enumerate(plan.commands, start=1)
             if item.previewed_raw_command is None
         ]
@@ -1951,24 +1987,33 @@ class CommandManager:
             return
         breadcrumb = self.render_breadcrumb()
         local_log = log.opt(depth=_stacklevel, colors=True)
-        local_log.info(
+        quiet_count = sum(quiet for _, _, quiet in pending)
+        heading = (
+            local_log.debug if quiet_count == len(pending) else local_log.info
+        )
+        heading(
             '<yellow>{}</yellow><bold>Step: {}</bold>',
             'DRYRUN: ' if self.dry_run else '', plan.title,
         )
         if breadcrumb:
-            local_log.info('Context: {}', breadcrumb)
+            heading('Context: {}', breadcrumb)
         if plan.why:
-            local_log.info('Why: {}', plan.why)
-        for idx, item in pending:
+            heading('Why: {}', plan.why)
+        if 0 < quiet_count < len(pending):
+            local_log.info('  {} routine read-only command(s) at -vv', quiet_count)
+        for idx, item, quiet in pending:
             summary = item.request.summary or 'Command'
             role = self._effective_role(item.request)
             preview_cmd, omissions = self._render_preview(item.request)
             role_note = ' (read-only)' if role == 'read' else ''
-            local_log.info(
+            emit = local_log.debug if quiet else local_log.info
+            emit(
                 '  <bold>[{}]</bold> {}{}\n<cyan>{}</cyan>',
                 idx, summary, role_note, preview_cmd,
             )
-            self._announce_omissions(omissions, _stacklevel=_stacklevel)
+            self._announce_omissions(
+                omissions, quiet=quiet, _stacklevel=_stacklevel
+            )
             if item.request.detail:
                 local_log.debug('     detail: {}', item.request.detail)
             raw_cmd = self._raw_command(item.request)
@@ -1976,6 +2021,7 @@ class CommandManager:
                 local_log.debug('     raw command:\n<cyan>{}</cyan>', raw_cmd)
             local_log.trace('     role={} capture={}', role, item.request.capture)
             item.previewed_raw_command = raw_cmd
+            item.previewed_at_info = not quiet
 
     def _render_plan_full_commands(
         self, plan: CommandPlan, *, _stacklevel: int = 1
@@ -2304,6 +2350,14 @@ class CommandManager:
         # *and* no sudo was applied. An unclassified command defaults to
         # 'modify' and stays loud, so an unaudited path is heard, not skipped.
         quiet = role == 'read' and not escalated
+        if plan_position is not None:
+            # Keep each visible plan item's execution/outcome visible as
+            # well. Late additions get the same conservative visibility
+            # policy, even when they had no preview at all.
+            quiet = (
+                quiet and not item.previewed_at_info
+                and self._routine_plan_read(spec)
+            )
         emit = local_log.debug if quiet else local_log.info
         if plan_position is not None:
             title, ordinal = plan_position
@@ -2314,7 +2368,10 @@ class CommandManager:
         # Only suppress an actual duplicate. Late additions and a changed
         # command (including its sudo prefix) get a full execution line.
         # Keep the complete RUN record at DEBUG, even for previewed commands.
-        already_shown = not quiet and raw_line == item.previewed_raw_command
+        already_shown = (
+            not quiet and item.previewed_at_info
+            and raw_line == item.previewed_raw_command
+        )
         if already_shown:
             local_log.info('<bold>{}</bold>', run_label)
             local_log.debug('<bold>{}:</bold>\n<cyan>{}</cyan>', run_label, run_line)
@@ -2374,6 +2431,14 @@ class CommandManager:
             if spec.check:
                 raise CommandError(cmd, res) from ex
             return res
+        except OSError as ex:
+            # Unexpected launch errors retain their original exception type.
+            local_log.warning(
+                'Command could not execute: {}:\n<cyan>{}</cyan>', ex, run_line
+            )
+            if quiet:
+                self._announce_omissions(omissions, _stacklevel=_stacklevel)
+            raise
 
         local_log.trace(
             'Command result code={} stdout_len={} stderr_len={}',
@@ -2389,7 +2454,25 @@ class CommandManager:
                 res.stderr.strip(),
                 res.stdout.strip(),
             )
+            if quiet:
+                self._announce_omissions(omissions, _stacklevel=_stacklevel)
             raise CommandError(cmd, res)
+        if quiet and res.code < 0:
+            # A signal is not an ordinary no-match exit, even for a probe
+            # whose caller deliberately tolerates nonzero statuses.
+            local_log.warning(
+                'Command terminated by signal {}:\n<cyan>{}</cyan>',
+                -res.code, run_line,
+            )
+            self._announce_omissions(omissions, _stacklevel=_stacklevel)
+        elif quiet and plan_position is not None and res.code != 0:
+            # A caller tolerating an exit code does not establish that the
+            # observation succeeded. Keep the actual command and result at
+            # INFO for newly deferred plan probes; do not call it an error.
+            local_log.info(
+                '<yellow>EXIT [{}] {}: {} (unchecked)</yellow>\n<cyan>{}</cyan>',
+                ordinal, title, res.code, run_line,
+            )
         if plan_position is not None:
             # Nonzero is not necessarily a failure (e.g. findmnt with no
             # match), so keep unchecked results amber, not error red.
