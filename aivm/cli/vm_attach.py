@@ -98,7 +98,6 @@ from ..status import probe_vm_state
 from ..vm import (
     attach_vm_share,
     detach_vm_share,
-    refresh_cloud_init_seed_for_next_boot,
     vm_share_mappings,
 )
 from ..vm.drift import attachment_has_mapping as drift_attachment_has_mapping
@@ -603,8 +602,11 @@ def run_vm_attach(request: VMAttachRequest) -> int:
                 vm_running=vm_running,
                 only_guest_dst=attachment.guest_dst,
             )
-            if vm_defined and not vm_running:
-                refresh_cloud_init_seed_for_next_boot(cfg, dry_run=False)
+            # The seed is bootstrap state, not attachment state. The host
+            # export is staged above; the next attached session publishes the
+            # guest manifest and installs any missing replay infrastructure.
+            # Do not change NoCloud's instance-id on an existing VM: doing so
+            # can rerun first-boot modules and regenerate SSH host keys.
     if vm_running:
         _reconcile_attachment_in_running_guest(
             context, cfg_path, attachment, host_src, yes=bool(request.yes)

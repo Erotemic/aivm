@@ -56,7 +56,7 @@ def _ensure_guest_symlink(
 
     Safety rules:
     - path does not exist: create symlink
-    - already a correct symlink: no-op
+    - already a correct symlink (including an equivalent chain): no-op
     - empty directory: remove and replace with symlink
     - non-empty directory: warn and skip
     - regular file: warn and skip

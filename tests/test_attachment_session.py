@@ -223,11 +223,6 @@ def test_vm_attach_skips_guest_mount_when_vm_not_running(
             AssertionError('_resolve_ip_for_ssh_ops should not be called')
         ),
     )
-    refreshes: list[tuple[tuple, dict]] = []
-    monkeypatch.setattr(
-        'aivm.cli.vm_attach.refresh_cloud_init_seed_for_next_boot',
-        lambda *a, **k: refreshes.append((a, k)) or None,
-    )
     monkeypatch.setattr(
         'aivm.attachments.guest.ensure_share_mounted',
         lambda *a, **k: (_ for _ in ()).throw(
@@ -372,6 +367,8 @@ def test_vm_attach_persistent_prepares_dedicated_export_when_vm_stopped(
     cfg, cfg_path, host_src, attachment = make_attach_env(
         name='vm-persistent-stopped', mode=AttachmentMode.PERSISTENT
     )
+    cfg.paths.base_dir = str(cfg_path.parent / 'base')
+    cfg.paths.state_dir = str(cfg_path.parent / 'state')
     patch_vm_attach_env(monkeypatch, cfg, cfg_path, attachment, running=False)
     syncs: list[tuple[tuple, dict]] = []
     monkeypatch.setattr(
@@ -401,10 +398,18 @@ def test_vm_attach_persistent_prepares_dedicated_export_when_vm_stopped(
             AssertionError('_resolve_ip_for_ssh_ops should not be called')
         ),
     )
-    refreshes: list[tuple[tuple, dict]] = []
+    from aivm.vm.paths import _paths
+
+    paths = _paths(cfg)
+    token = paths['state_dir'] / 'instance-id-token'
+    seed = paths['ci_dir'] / f'{cfg.vm.name}-seed.iso'
+    token.parent.mkdir(parents=True)
+    seed.parent.mkdir(parents=True)
+    token.write_text('4\n')
+    seed.write_bytes(b'existing-seed')
     monkeypatch.setattr(
-        'aivm.cli.vm_attach.refresh_cloud_init_seed_for_next_boot',
-        lambda *a, **k: refreshes.append((a, k)) or None,
+        'aivm.vm.cloudinit._write_cloud_init',
+        lambda *a, **k: pytest.fail('attachment must not regenerate cloud-init'),
     )
 
     rc = VMAttachCLI.main(
@@ -422,7 +427,8 @@ def test_vm_attach_persistent_prepares_dedicated_export_when_vm_stopped(
     assert replay_syncs
     assert host_replays
     assert host_replays[0][1]['only_guest_dst'] == '/workspace/proj'
-    assert refreshes
+    assert token.read_text() == '4\n'
+    assert seed.read_bytes() == b'existing-seed'
     att = _only_attachment(cfg_path)
     assert att.host_path == str(host_src.resolve())
     assert att.mode == 'persistent'

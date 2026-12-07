@@ -266,9 +266,12 @@ Attachment mode rules:
 * ``shared-root`` is still supported explicitly and for existing saved
   attachments, but ``persistent`` is the default migration target for attachment
   replay instead of repeated host-side mount churn.
-* The persistent replay helper is installed as part of VM bootstrap, so stopped-VM
-  attaches can still replay on the next boot once the persistent-root mapping and
-  manifest are in place.
+* The persistent replay helper is installed as part of VM bootstrap. A stopped-VM
+  attach stages the host export without changing the cloud-init seed or instance
+  identity. The next ``aivm ssh .``, ``aivm code .``, or running-VM attach syncs
+  the guest manifest and repairs outdated replay helpers if needed. Boot-time
+  replay can use a previously synchronized guest manifest; a raw VM boot alone
+  does not deliver a newly changed host manifest.
 
 Moving an existing persistent attachment to a different filesystem:
 
@@ -277,8 +280,9 @@ Moving an existing persistent attachment to a different filesystem:
   current directory object while retaining the saved guest destination and
   access mode. Stop work using the affected attachment first.
 * If an earlier detach was interrupted, retry ``aivm detach .`` before
-  attaching again. Specify ``--guest_dst`` on the new attachment if you want
-  to retain its former guest destination. Detach now reconciles only that
+  ``aivm attach .``. Invoke both from the usual logical project path; AIVM
+  creates the appropriate guest aliases. Reserve ``--guest_dst`` for an
+  intentionally non-default destination. Detach reconciles only that
   attachment, not every folder on the VM.
 * Ordinary ``aivm code`` and ``aivm ssh`` do not reauthorize changed saved
   source identities. The explicit maintenance command

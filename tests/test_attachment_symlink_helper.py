@@ -61,3 +61,42 @@ def test_symlink_program_is_standalone(tmp_path):
         capture_output=True,
     )
     assert result.returncode == 10
+
+
+@pytest.mark.parametrize('relative', [False, True])
+def test_symlink_equivalent_chain_is_noop(tmp_path, relative):
+    target = tmp_path / 'physical'
+    target.mkdir()
+    alias = tmp_path / 'logical'
+    alias.symlink_to(target)
+    link = tmp_path / 'mirror'
+    link.symlink_to(alias.name if relative else alias)
+    original = link.lstat()
+    argv = ['--link', str(link), '--target', str(target)]
+    assert main([*argv, '--check']) == main(argv) == 0
+    assert link.lstat() == original
+    assert os.readlink(link) == (alias.name if relative else str(alias))
+
+
+@pytest.mark.parametrize('kind', ['broken', 'cycle', 'self-cycle', 'other-dir', 'file'])
+def test_symlink_non_equivalent_chain_is_preserved(tmp_path, kind):
+    target = tmp_path / 'physical'
+    target.mkdir()
+    alias = tmp_path / 'logical'
+    link = tmp_path / 'mirror'
+    if kind == 'self-cycle':
+        link.symlink_to(link)
+        target = link  # Even literal equality must not bless a cycle.
+    else:
+        link.symlink_to(alias)
+        if kind == 'cycle':
+            alias.symlink_to(link)
+        elif kind == 'other-dir':
+            alias.mkdir()
+        elif kind == 'file':
+            alias.write_text('keep')
+        # 'broken' intentionally leaves the intermediate path absent.
+    original = link.lstat()
+    argv = ['--link', str(link), '--target', str(target)]
+    assert main([*argv, '--check']) == main(argv) == 3
+    assert link.lstat() == original

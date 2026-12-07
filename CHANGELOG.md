@@ -14,6 +14,13 @@ We aim to adhere to [semantic versioning](https://semver.org/spec/v2.0.0.html).
   unmount completion and remove disabled token directories even when empty.
 * Preview the conditional persistent-root VM mapping without requesting an
   unavailable `virsh dumpxml` result in dry-run mode.
+* Do not refresh NoCloud instance metadata or rebuild a VM's seed when
+  attaching a folder to a stopped VM. Reconcile the guest manifest and
+  helpers through the existing attached-session path instead; this avoids
+  rerunning per-instance SSH host-key initialization.
+* Accept existing guest symlink chains that resolve to the expected directory
+  without replacing them; retain literal matching for removal of derived links.
+* Explain trusted host-key verification before any known-hosts recovery.
 
 
 ## Version 0.6.2 - Released 2026-11-17
