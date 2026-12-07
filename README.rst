@@ -368,6 +368,11 @@ For development, run the ordinary non-E2E checks:
    mypy aivm tests
    ty check aivm tests/
 
+Experimental cross-project secrets tests are also opt-in, even if the
+sibling package is installed (``AIVM_TEST_SECRETS=1``). Run broker implementation
+tests in the separate ``aivm-secrets`` repository. See the
+`local integration test plan <docs/planning/optional-secrets-integration.md>`_.
+
 Live libvirt/KVM E2E tests are opt-in (``AIVM_E2E=1``). Passing unit tests
 and experience on a small number of machines do not replace review of the
 security boundary or testing on a new host configuration.

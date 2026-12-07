@@ -61,7 +61,7 @@ the separately maintained source checkout.
 | Plain foreground SSH broker | `aivm/cli/vm_connect.py`, `aivm/secrets_transport.py` | Experimental `aivm ssh --secrets_policy` code path for local use with an explicitly installed Python reference; not a released integration |
 | Bound identity SSH transport | `aivm/secrets_identity_transport.py`, `aivm/secrets_identity_vm.py` | Existing experimental `--secrets_identity_root` path; separate explicit enrollment and trust checks |
 | Managed-VM identity operations | `aivm/cli/vm_identity.py`, guest `aivm/rc/guest/guestctl.py` | Existing explicit `aivm vm identity_*` interface; distinct from ordinary AIVM user/access-identity enrollment |
-| Ordinary AIVM startup | `pyproject.toml`, `tests/test_secrets_repository_boundary.py`, `tests/conftest.py` | No secrets dependency; default imports tested without the package; integration test files ignored when it is absent |
+| Ordinary AIVM startup | `pyproject.toml`, `tests/test_secrets_repository_boundary.py`, `tests/conftest.py` | No secrets dependency; default imports tested without the package; integration test files excluded by default even when it is installed |
 | Native secrets session | Separate secrets project's `docs/aivm-native-session.md` | **Not wired into this AIVM snapshot.** That document describes `--secrets_native_spec` and `aivm/secrets_native.py`, neither of which is present in the inspected AIVM source. Treat the AIVM-side portion as a proposal until implemented and tested here |
 
 The standalone project also has independent native/real-VM acceptance
@@ -123,14 +123,31 @@ four are present in the standalone project's test suite.
 
 **Current test policy (unreleased local development):** All
 `aivm-secrets` **integration** tests are optional and run explicitly by the
-developer, not in CI. `tests/conftest.py` excludes most `test_secrets_*.py`,
-`test_cli_vm_identity.py`, and the secrets E2E module when `aivm_secrets` is
-not installed. Ordinary AIVM CI intentionally does not install it. The
-`core_without_secrets` CI job and `tests/test_secrets_repository_boundary.py`
-are different: they protect *core AIVM's independence* and do not exercise
-the unreleased integration. There is no current task to add cross-repository
-integration CI; whether to add it can be decided if a supported optional
-release is pursued.
+developer, not in CI. Installing the package alone does not enable test
+collection. Ordinary AIVM tests, including the core-independence gates in
+`tests/test_secrets_repository_boundary.py`, run with or without the package.
+For explicit adapter compatibility testing, install the sibling checkout at
+a selected revision, then run from AIVM:
+
+```bash
+AIVM_TEST_SECRETS=1 python -m pytest tests/ -m 'not e2e'
+```
+
+Normal test discovery excludes the extraction-era broker implementation
+copies, even with this opt-in. The authoritative implementation, source
+purity, mutation, fixture and conformance tests belong in `../aivm-secrets`.
+The AIVM-owned adapter allowlist in `tests/conftest.py` includes the mixed
+identity-service module for its existing AIVM lease/timeout checks. The
+old files are retained for now, pending a separate migration-inventory
+cleanup; do not use their results as evidence about the current broker.
+The AIVM key-destruction boundary check now lives with the always-on
+repository-boundary tests. Real VM tests still require `AIVM_E2E=1` as well
+as the secrets opt-in for normal collection.
+
+The `core_without_secrets` CI job and repository-boundary tests protect
+core independence and remain in CI. There is no current task to add
+cross-repository integration CI; whether to add it can be decided if a
+supported optional release is pursued.
 
 Do not delete AIVM-owned adapter tests simply because a similarly named test
 exists in the secrets repository: tests of the AIVM CLI, machine-store
