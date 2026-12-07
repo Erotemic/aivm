@@ -492,17 +492,18 @@ def test_shared_root_host_bind_prompts_once_per_privileged_step(
     assert prompts == ['Approve this step? [y]es/[a]ll/[s]how/[N]o: ']
     assert 'Step: Inspect shared-root host bind state' in messages
     assert 'Step: Prepare host bind targets' in messages
-    assert '  1. Create shared-root parent directory' in messages
-    assert '  2. Create project-specific host bind target' in messages
-    assert '  3. Bind requested host folder to shared-root target' in messages
+    headings = [m.split('\n', 1)[0].removesuffix(' (read-only)') for m in messages]
+    assert '  [1] Create shared-root parent directory' in headings
+    assert '  [2] Create project-specific host bind target' in headings
+    assert '  [3] Bind requested host folder to shared-root target' in headings
     # base_dir is user-owned here, so creating the export directories needs no
     # privileges. Only `mount --bind`, which has no unprivileged form, does.
-    assert any(msg.startswith('     command:\nmkdir -p ') for msg in messages)
+    assert any(msg.startswith('  [') and '\nmkdir -p ' in msg for msg in messages)
     assert not any(
-        msg.startswith('     command:\nsudo mkdir -p ') for msg in messages
+        msg.startswith('  [') and '\nsudo mkdir -p ' in msg for msg in messages
     )
     assert any(
-        msg.startswith('     command:\nsudo mount --bind ') for msg in messages
+        msg.startswith('  [') and '\nsudo mount --bind ' in msg for msg in messages
     )
 
 
@@ -678,9 +679,8 @@ def test_shared_root_host_bind_autoapproves_readonly_findmnt_when_auth_cached(
     assert prompts == ['Approve this step? [y]es/[a]ll/[s]how/[N]o: ']
     assert 'Step: Inspect shared-root host bind state' in messages
     assert any(
-        msg.startswith(
-            '     command (read-only):\nsudo findmnt -P -n -o SOURCE,FSROOT,FSTYPE,OPTIONS --mountpoint '
-        )
+        msg.startswith('  [') and
+        ' (read-only)\nsudo findmnt -P -n -o SOURCE,FSROOT,FSTYPE,OPTIONS --mountpoint ' in msg
         for msg in messages
     )
     assert 'Step: Prepare host bind targets' in messages
@@ -736,14 +736,13 @@ def test_shared_root_vm_mapping_uses_named_steps_and_per_step_prompts(
     # sudo escalation; the old separate privileged-inspect step is gone.
     assert 'Step: Inspect shared-root VM mapping' in messages
     assert 'Step: Ensure VM virtiofs mapping' in messages
+    headings = [m.split('\n', 1)[0].removesuffix(' (read-only)') for m in messages]
     assert (
-        '  1. Attach virtiofs device to running VM vm-shared-root-map'
-        in messages
+        '  [1] Attach virtiofs device to running VM vm-shared-root-map' in headings
     )
     assert any(
-        msg.startswith(
-            '     command:\nsudo virsh -c qemu:///system attach-device '
-        )
+        msg.startswith('  [') and
+        '\nsudo virsh -c qemu:///system attach-device ' in msg
         for msg in messages
     )
 
@@ -782,13 +781,13 @@ def test_shared_root_guest_bind_preview_uses_semantic_summaries(
     )
 
     assert 'Step: Mount and verify inside guest' in messages
-    assert '  1. Mount shared-root inside guest' in messages
+    headings = [m.split('\n', 1)[0].removesuffix(' (read-only)') for m in messages]
+    assert '  [1] Mount shared-root inside guest' in headings
     assert (
-        '  2. Bind guest destination to shared source and verify source/options'
-        in messages
+        '  [2] Bind guest destination to shared source and verify source/options' in headings
     )
     assert any(
-        msg.startswith('     command:\nssh -i /tmp/id_ed25519 agent@10.0.0.2 ')
+        msg.startswith('  [') and '\nssh -i /tmp/id_ed25519 agent@10.0.0.2 ' in msg
         for msg in messages
     )
     assert all('set -euo pipefail; if [ ! -d' not in msg for msg in messages)

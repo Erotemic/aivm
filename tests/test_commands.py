@@ -1172,7 +1172,7 @@ def test_manager_dry_run_renders_plan_without_execution_or_approval(
     with pytest.raises(CommandNotExecutedError, match='dry run'):
         handle.result()
     assert 'DRYRUN: Step: Change demo state' in messages
-    assert any('command:\nsudo virsh start demo-vm' in m for m in messages)
+    assert '  [1] Start demo VM\nsudo virsh start demo-vm' in messages
 
 
 def test_manager_dry_run_stops_when_command_result_is_required(
@@ -1362,3 +1362,142 @@ def test_spawn_never_escalates_under_any_privilege_mode(
         CommandManager.activate(mgr)
         assert mgr.spawn(['helper', '--serve'], role='read') is not None
     assert seen == [['helper', '--serve']] * 3
+
+
+def test_plan_transcript_shows_commands_once_and_records_execution(
+    monkeypatch: MonkeyPatch,
+) -> None:
+    messages = capture_logs(monkeypatch, 'aivm.commands.log')
+    calls: list[list[str]] = []
+
+    def fake_run(cmd: list[str], **kwargs: Any) -> FakeProc:
+        calls.append(cmd)
+        return FakeProc(3 if 'findmnt' in cmd else 0, '', '')
+
+    prompts = patch_command_runtime(monkeypatch, fake_run)
+    mgr = CommandManager()
+    with mgr.step('Reconcile export'):
+        mgr.submit(
+            ['findmnt', '--mountpoint', '/export'], sudo=True,
+            role='read', check=False, summary='Inspect export',
+        )
+        mgr.submit(
+            ['mount', '--bind', '/source', '/export'], sudo=True,
+            role='modify', summary='Mount export',
+        )
+    assert prompts == ['Approve this step? [y]es/[a]ll/[s]how/[N]o: ']
+    assert calls == [
+        ['sudo', 'findmnt', '--mountpoint', '/export'],
+        ['sudo', 'mount', '--bind', '/source', '/export'],
+    ]
+    assert messages == [
+        'Step: Reconcile export',
+        '  [1] Inspect export (read-only)\nsudo findmnt --mountpoint /export',
+        '  [2] Mount export\nsudo mount --bind /source /export',
+        'RUN [1] Reconcile export',
+        'EXIT [1]: 3',
+        'RUN [2] Reconcile export',
+        'EXIT [2]: 0',
+    ]
+
+
+def test_plan_transcript_verbose_retains_full_execution_and_payload(
+    monkeypatch: MonkeyPatch,
+) -> None:
+    messages = capture_logs(
+        monkeypatch, 'aivm.commands.log', levels=('info', 'warning', 'debug'),
+    )
+    patch_command_runtime(monkeypatch, lambda cmd, **kw: FakeProc(0, '', ''))
+    mgr = CommandManager(yes=True)
+    script = 'echo ' + 'x' * 600
+    with mgr.step('Run script'):
+        mgr.submit(
+            ['bash', '-c', Elided(script, 'generated script')],
+            sudo=True, role='modify',
+        )
+    assert 'RUN [1] Run script' in messages
+    assert any(m.startswith('RUN [1] Run script:\nsudo bash -c ') for m in messages)
+    assert any('raw command:' in m and script in m for m in messages)
+
+
+def test_plan_transcript_late_additions_are_not_suppressed(
+    monkeypatch: MonkeyPatch,
+) -> None:
+    messages = capture_logs(monkeypatch, 'aivm.commands.log')
+    patch_command_runtime(monkeypatch, lambda cmd, **kw: FakeProc(0, '', ''))
+    mgr = CommandManager(yes=True)
+    with mgr.step('Extend export'):
+        mgr.run(['mkdir', '-p', '/export'], role='modify')
+        mgr.run(['mount', '--bind', '/source', '/export'], sudo=True, role='modify')
+    assert 'RUN [1] Extend export' in messages
+    assert 'RUN [2] Extend export:\nsudo mount --bind /source /export' in messages
+    assert 'EXIT [2]: 0' in messages
+
+
+def test_plan_transcript_changed_sudo_prefix_is_not_suppressed(
+    monkeypatch: MonkeyPatch,
+) -> None:
+    messages = capture_logs(monkeypatch, 'aivm.commands.log')
+
+    def fake_run(cmd: list[str], **kwargs: Any) -> FakeProc:
+        monkeypatch.setattr('aivm.commands.sys.stdin.isatty', lambda: False)
+        return FakeProc(0, '', '')
+
+    patch_command_runtime(monkeypatch, fake_run)
+    mgr = CommandManager(yes=True)
+    with mgr.step('Reconcile export'):
+        mgr.submit(['mkdir', '-p', '/export'], role='modify')
+        mgr.submit(['mount', '--bind', '/source', '/export'], sudo=True, role='modify')
+    assert 'RUN [2] Reconcile export:\nsudo -n mount --bind /source /export' in messages
+
+
+@pytest.mark.parametrize('answer', ['y', 'n'])
+def test_plan_transcript_does_not_claim_unexecuted_or_failed_success(
+    monkeypatch: MonkeyPatch, answer: str,
+) -> None:
+    messages = capture_logs(
+        monkeypatch, 'aivm.commands.log', levels=('info', 'warning', 'error'),
+    )
+    calls: list[list[str]] = []
+
+    def fake_run(cmd: list[str], **kwargs: Any) -> FakeProc:
+        calls.append(cmd)
+        return FakeProc(1, '', 'mount failed')
+
+    patch_command_runtime(monkeypatch, fake_run, answer=answer)
+    mgr = CommandManager()
+    error = CommandError if answer == 'y' else UserDeclinedError
+    with pytest.raises(error):
+        with mgr.step('Reconcile exports'):
+            mgr.submit(['mount', '--bind', '/a', '/b'], sudo=True, role='modify')
+            mgr.submit(['mount', '--bind', '/c', '/d'], sudo=True, role='modify')
+    assert not any(m.startswith(('EXIT [', 'RUN [2]')) for m in messages)
+    if answer == 'y':
+        assert calls == [['sudo', 'mount', '--bind', '/a', '/b']]
+        assert 'RUN [1] Reconcile exports' in messages
+        assert any('Command failed code=1' in m and 'mount failed' in m for m in messages)
+    else:
+        assert calls == []
+        assert not any(m.startswith('RUN [') for m in messages)
+
+
+def test_plan_transcript_dry_run_previews_late_additions(
+    monkeypatch: MonkeyPatch,
+) -> None:
+    messages = capture_logs(monkeypatch, 'aivm.commands.log')
+    calls: list[list[str]] = []
+    def unexpected_run(cmd: list[str], **kwargs: Any) -> FakeProc:
+        calls.append(cmd)
+        raise AssertionError(f'Dry run executed {cmd!r}')
+
+    patch_command_runtime(monkeypatch, unexpected_run)
+    mgr = CommandManager(dry_run=True)
+    with mgr.step('Reconcile exports'):
+        first = mgr.submit(['mount', '--bind', '/a', '/b'], sudo=True, role='modify')
+        with pytest.raises(CommandNotExecutedError):
+            first.result()
+        mgr.submit(['mount', '--bind', '/c', '/d'], sudo=True, role='modify')
+    assert calls == []
+    assert sum('sudo mount --bind /a /b' in m for m in messages) == 1
+    assert sum('sudo mount --bind /c /d' in m for m in messages) == 1
+    assert not any(m.startswith(('RUN [', 'EXIT [')) for m in messages)

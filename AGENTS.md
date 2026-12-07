@@ -119,6 +119,13 @@ copy the shown commands and perform the equivalent work without AIVM.
   arguments, privilege boundary, and relevant paths. DEBUG/TRACE may add hashes,
   transport details, generated content, and literal elided payloads, but should
   not be the only place where the user can discover what operation AIVM chose.
+- Compact the transcript, not the evidence. A grouped plan may print each
+  command once in its numbered preview, then identify the exact previewed
+  command by number when it runs and report its exit status. If a command was
+  not previewed or its actual argv differs (including the sudo prefix), log
+  it at execution using the ordinary visibility policy. A preview is not an
+  execution record. Preserve full execution lines and source locations at
+  DEBUG/TRACE, and never compress away failures or approval prompts.
 - When generated files or helper programs are part of the operation, make their
   installed location discoverable and keep their update/install commands
   visible. Users should be able to inspect the exact code AIVM asks root or a

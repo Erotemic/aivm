@@ -4,6 +4,14 @@ We aim to adhere to [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ## Version 0.6.3 - Unreleased
 
+### Compact operator transcript
+* Use concise INFO-level formatting while retaining diagnostic source locations
+  and timestamps at DEBUG/TRACE. Grouped steps preview concrete commands once,
+  then identify their execution and exit status by number; late or changed
+  commands remain visible. Preserve approval, privilege, and read-only command
+  visibility policy. Dry-run previews also include commands appended after an
+  earlier preview.
+
 ### Persistent attachment relocation and detach recovery
 * Scope persistent detach to its own host export and guest mount; unrelated
   stale sources or pending detaches no longer trigger global reconciliation.

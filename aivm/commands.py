@@ -482,6 +482,9 @@ class PlannedCommand:
     # Set immediately before execution, so it means attempted rather than
     # succeeded. A raised command must never remain eligible for a later flush.
     attempted: bool = False
+    # Presentation state only. A compact RUN marker can refer back to a
+    # preview only if the actual shell command still matches it exactly.
+    previewed_raw_command: str | None = None
 
 
 @dataclass
@@ -577,7 +580,6 @@ class CommandPlan:
             plan prompt and must be confirmed individually at execution.
         executed_upto: Highest command index already executed.
         closed: True once the plan lifecycle has ended.
-        rendered_preview: True once the preview has been logged.
     """
 
     title: str
@@ -588,7 +590,6 @@ class CommandPlan:
     approved_command_count: int = 0
     executed_upto: int = -1
     closed: bool = False
-    rendered_preview: bool = False
 
     def add(self, item: PlannedCommand) -> None:
         """Append one planned command to this plan."""
@@ -1909,7 +1910,12 @@ class CommandManager:
         self, plan: CommandPlan, *, _stacklevel: int = 1
     ) -> None:
         """Log a concise preview of the commands contained in ``plan``."""
-        if plan.rendered_preview:
+        pending = [
+            (idx, item)
+            for idx, item in enumerate(plan.commands, start=1)
+            if item.previewed_raw_command is None
+        ]
+        if not pending:
             return
         breadcrumb = self.render_breadcrumb()
         local_log = log.opt(depth=_stacklevel)
@@ -1918,16 +1924,12 @@ class CommandManager:
             local_log.info('Context: {}', breadcrumb)
         if plan.why:
             local_log.info('Why: {}', plan.why)
-        local_log.info('Planned commands: {}', len(plan.commands))
-        for idx, item in enumerate(plan.commands, start=1):
-            summary = item.request.summary or shell_join(item.request.cmd)
+        for idx, item in pending:
+            summary = item.request.summary or 'Command'
             role = self._effective_role(item.request)
             preview_cmd, omissions = self._render_preview(item.request)
-            local_log.info('  {}. {}', idx, summary)
-            command_label = (
-                'command (read-only)' if role == 'read' else 'command'
-            )
-            local_log.info('     {}:\n{}', command_label, preview_cmd)
+            role_note = ' (read-only)' if role == 'read' else ''
+            local_log.info('  [{}] {}{}\n{}', idx, summary, role_note, preview_cmd)
             self._announce_omissions(omissions, _stacklevel=_stacklevel)
             if item.request.detail:
                 local_log.debug('     detail: {}', item.request.detail)
@@ -1935,7 +1937,7 @@ class CommandManager:
             if raw_cmd != preview_cmd:
                 local_log.debug('     raw command:\n{}', raw_cmd)
             local_log.trace('     role={} capture={}', role, item.request.capture)
-        plan.rendered_preview = True
+            item.previewed_raw_command = raw_cmd
 
     def _render_plan_full_commands(
         self, plan: CommandPlan, *, _stacklevel: int = 1
@@ -2067,9 +2069,8 @@ class CommandManager:
             item.attempted = True
             try:
                 res = self._execute_one(
-                    item.request,
-                    ordinal=(idx + 1, len(plan.commands)),
-                    within_plan=True,
+                    item,
+                    plan_position=(plan.title, idx + 1),
                     _stacklevel=_stacklevel + 1,
                 )
             except BaseException as ex:
@@ -2110,7 +2111,7 @@ class CommandManager:
             item.attempted = True
             try:
                 res = self._execute_one(
-                    item.request, within_plan=False, _stacklevel=_stacklevel + 1
+                    item, _stacklevel=_stacklevel + 1
                 )
             except BaseException as ex:
                 item.execution._set_failure(ex)
@@ -2214,13 +2215,13 @@ class CommandManager:
 
     def _execute_one(
         self,
-        spec: CommandRequest,
+        item: PlannedCommand,
         *,
-        ordinal: tuple[int, int] | None = None,
-        within_plan: bool = False,
+        plan_position: tuple[str, int] | None = None,
         _stacklevel: int = 1,
     ) -> CommandResult:
-        """Execute one command specification and normalize its result."""
+        """Execute one queued command and normalize its result."""
+        spec = item.request
         local_log = log.opt(depth=_stacklevel)
         self._reject_sudo_if_forbidden(spec.cmd, needs_sudo=spec.sudo)
         role = self._effective_role(spec)
@@ -2228,7 +2229,7 @@ class CommandManager:
             # Bump before running so probe caches are invalidated even if
             # the mutation fails partway through.
             self.mutation_generation += 1
-        if not within_plan and (spec.sudo or self._is_confirmable_write(spec)):
+        if plan_position is None and (spec.sudo or self._is_confirmable_write(spec)):
             self._confirm_loose_command(spec, _stacklevel=_stacklevel + 1)
         # Whether privilege is actually spent, not merely offered: under
         # privilege_mode='as-needed' a caller passes sudo=True speculatively,
@@ -2262,13 +2263,23 @@ class CommandManager:
         # 'modify' and stays loud, so an unaudited path is heard, not skipped.
         quiet = role == 'read' and not escalated
         emit = local_log.debug if quiet else local_log.info
-        if within_plan and ordinal is not None:
-            current, total = ordinal
-            emit('RUN [{}/{}]:\n{}', current, total, run_line)
+        if plan_position is not None:
+            title, ordinal = plan_position
+            run_label = f'RUN [{ordinal}] {title}'
         else:
-            emit('RUN:\n{}', run_line)
+            run_label = 'RUN'
+
+        # Only suppress an actual duplicate. Late additions and a changed
+        # command (including its sudo prefix) get a full execution line.
+        # Keep the complete RUN record at DEBUG, even for previewed commands.
+        already_shown = not quiet and raw_line == item.previewed_raw_command
+        if already_shown:
+            local_log.info('{}', run_label)
+            local_log.debug('{}:\n{}', run_label, run_line)
+        else:
+            emit('{}:\n{}', run_label, run_line)
         self._announce_omissions(
-            omissions, quiet=quiet, _stacklevel=_stacklevel
+            omissions, quiet=quiet or already_shown, _stacklevel=_stacklevel
         )
         if raw_line != run_line:
             local_log.debug('  raw command:\n{}', raw_line)
@@ -2337,4 +2348,6 @@ class CommandManager:
                 res.stdout.strip(),
             )
             raise CommandError(cmd, res)
+        if plan_position is not None:
+            emit('EXIT [{}]: {}', ordinal, res.code)
         return res

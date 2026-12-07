@@ -159,6 +159,14 @@ Observability
   and the normal note; an optional debug-level message may explain the no-op.
 * Normal output should be concise; deeper diagnostics should be available with
   verbosity/detail flags.
+* Default INFO logs use compact level-prefixed messages. Numbered plan
+  previews expose the commands before approval; the execution transcript
+  references those numbers and reports exit statuses instead of repeating
+  unchanged command lines. A command that was not previewed (or whose actual
+  arguments differ) still prints at execution according to the existing
+  visibility policy. ``-vv`` restores timestamps, source locations, full
+  execution lines and elided arguments. Approval and dry-run semantics are
+  unchanged.
 
 
 CLI and Code Architecture

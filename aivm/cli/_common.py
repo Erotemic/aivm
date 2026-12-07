@@ -230,12 +230,18 @@ def _setup_logging(args_verbose: int, cfg_verbosity: int) -> None:
     if _LAST_LOGGING_STATE == state:
         return
     logger.remove()
-    logger.add(
-        sys.stderr,
-        level=level,
-        colorize=colorize,
-        format='<green>{time:YYYY-MM-DD HH:mm:ss.SSS}</green> | <level>{level: <8}</level> | <cyan>{name}</cyan>:<cyan>{function}</cyan>:<cyan>{line}</cyan> - <level>{message}</level>',
-    )
+    # Default logs are an operator transcript, not a Python stack trace.
+    # Keep the original attribution when explicitly asking for diagnostics.
+    if level in {'DEBUG', 'TRACE'}:
+        log_format = (
+            '<green>{time:YYYY-MM-DD HH:mm:ss.SSS}</green> | '
+            '<level>{level: <8}</level> | '
+            '<cyan>{name}</cyan>:<cyan>{function}</cyan>:<cyan>{line}</cyan> - '
+            '<level>{message}</level>'
+        )
+    else:
+        log_format = '<level>{level}: {message}</level>'
+    logger.add(sys.stderr, level=level, colorize=colorize, format=log_format)
     _LAST_LOGGING_STATE = state
     log.debug(
         'Logging configured at {} (effective_verbosity={}, colorize={})',

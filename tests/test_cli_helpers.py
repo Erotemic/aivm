@@ -324,3 +324,35 @@ def test_maybe_offer_create_ssh_identity_generates_distinct_aivm_key(
     assert any(
         cmd[:4] == ['ssh-keygen', '-q', '-t', 'ed25519'] for cmd in calls
     )
+
+
+@pytest.mark.parametrize('verbosity', [1, 2, 3])
+def test_logging_transcript_and_diagnostic_formats(verbosity: int) -> None:
+    import os
+    import subprocess
+    import sys
+
+    code = f"""
+from aivm.cli._common import _setup_logging
+from loguru import logger
+_setup_logging({verbosity}, 1)
+logger.info('command transcript marker')
+logger.warning('warning marker')
+logger.debug('debug marker')
+logger.trace('trace marker')
+"""
+    result = subprocess.run(
+        [sys.executable, '-c', code], capture_output=True, text=True,
+        check=True, env={**os.environ, 'NO_COLOR': '1'},
+    )
+    if verbosity == 1:
+        assert result.stderr == (
+            'INFO: command transcript marker\nWARNING: warning marker\n'
+        )
+    else:
+        assert re.search(
+            r'\d{4}-\d{2}-\d{2} .*\| INFO +\| .* - command transcript marker',
+            result.stderr,
+        )
+        assert 'debug marker' in result.stderr
+        assert ('trace marker' in result.stderr) == (verbosity == 3)
