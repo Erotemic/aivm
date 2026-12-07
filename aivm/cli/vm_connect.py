@@ -390,6 +390,7 @@ def _start_remote_tunnel_session(
         cmd,
         sudo=False,
         user_driven=True,
+        role='modify',
         check=True,
         capture=False,
         summary='Start VS Code tunnel session',
@@ -413,7 +414,7 @@ def _attach_remote_tunnel_session(context: ResolvedVMContext, ip: str) -> int:
     ]
     CommandManager.current().replace_process(
         cmd,
-        role='read',
+        role='modify',
         summary='Attach to the guest VS Code tunnel session',
     )
     return 0
@@ -756,6 +757,7 @@ class VMCodeCLI(_BaseCommand):
             ['code', '--remote', remote_target, session.share_guest_dst],
             sudo=False,
             user_driven=True,
+            role='modify',
             check=True,
             capture=False,
         )
@@ -1040,6 +1042,7 @@ class VMSSHCLI(_BaseCommand):
                 ssh_cmd,
                 sudo=False,
                 user_driven=True,
+                role='modify',
                 check=False,
                 capture=False,
             )

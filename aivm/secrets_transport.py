@@ -480,7 +480,8 @@ def run_secrets_ssh(
                 daemon=True,
             ).start()
         return manager.run(
-            forwarded, sudo=False, user_driven=True, check=False, capture=False
+            forwarded, sudo=False, user_driven=True, role='modify',
+            check=False, capture=False,
         )
     finally:
         # Stop authority BEFORE best-effort guest cleanup. Leftover

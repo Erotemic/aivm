@@ -119,6 +119,13 @@ copy the shown commands and perform the equivalent work without AIVM.
   arguments, privilege boundary, and relevant paths. DEBUG/TRACE may add hashes,
   transport details, generated content, and literal elided payloads, but should
   not be the only place where the user can discover what operation AIVM chose.
+- Classify command effects at their call sites. `check=False` means a nonzero
+  exit is tolerated, not that the command is read-only; sudo and ownership
+  likewise do not determine effect. Mark mutations (including guest scripts
+  and user-driven sessions) explicitly and mark only inspected probes as
+  `role='read'`. A command's role is fixed at declaration; the nearest intent
+  supplies a default only if no role is specified, otherwise default to
+  `modify`. Do not rely on later intent scopes to classify queued commands.
 - Compact the transcript, not the evidence. A grouped plan may print each
   command once in its numbered preview, then identify the exact previewed
   command by number when it runs and report its exit status. If a command was

@@ -322,8 +322,10 @@ class CommandRequest:
     Attributes:
         cmd: Command tokens to execute.
         sudo: If True, execute through ``sudo`` when needed.
-        role: Optional explicit command role. When omitted, the role is
-            inferred from the surrounding intent context.
+        role: Resolved command effect. The manager fixes this at declaration
+            from an explicit role, the current intent, or the conservative
+            ``'modify'`` default. A directly constructed request with no role
+            is treated as modifying.
         ownership: Whose state a write touches.
         user_driven: True when the command hands the terminal to the user.
         check: If True, raise :class:`CommandError` on non-zero exit.
@@ -989,10 +991,9 @@ class CommandManager:
         self.probe_cache: dict[str, dict] = {}
         # Incremented every time a state-changing ('modify') command is
         # executed. Probe caches compare against this to decide staleness.
-        # Invariant required of callers: state-changing commands must carry
-        # role='modify' (directly or via their intent scope). Note that
-        # _effective_role classifies unlabeled sudo+check=False commands as
-        # reads, so tolerant mutations need an explicit role.
+        # The effect is independent of sudo and check=False: a tolerated
+        # failure may still have changed state. Requests resolve their role
+        # when declared, so later intent scopes cannot change this decision.
         self.mutation_generation = 0
 
     def push_intent(self, frame: IntentFrame) -> None:
@@ -1096,11 +1097,15 @@ class CommandManager:
         summary: str = '',
         detail: str = '',
     ) -> CommandRequest:
-        """Declare one managed command without previewing or executing it."""
+        """Declare one managed command without previewing or executing it.
+
+        Resolve the effect now: a request may be previewed, queued, or run
+        after its originating intent scope has ended.
+        """
         return CommandRequest(
             cmd=tuple(c if isinstance(c, Elided) else str(c) for c in cmd),
             sudo=sudo,
-            role=role,
+            role=self._resolve_role(role),
             ownership=ownership,
             user_driven=user_driven,
             check=check,
@@ -1563,16 +1568,22 @@ class CommandManager:
             return 'read'
         return 'modify'
 
-    def _effective_role(self, spec: CommandRequest) -> CommandRole:
-        """Infer the effective role for a command specification."""
-        if spec.role is not None:
-            return self._normalize_role(spec.role)
-        if spec.sudo and not spec.check:
-            return 'read'
-        for frame in reversed(self.intent_stack):
-            if frame.role in {'read', 'modify'}:
-                return frame.role
+    def _resolve_role(self, role: CommandRole | None) -> CommandRole:
+        """Resolve a command's effect once, when the request is declared.
+
+        An explicit role wins over the nearest declared intent. Neither
+        privilege nor the caller's handling of a nonzero exit implies that
+        a command is read-only.
+        """
+        if role is not None:
+            return self._normalize_role(role)
+        if self.intent_stack:
+            return self._normalize_role(self.intent_stack[-1].role)
         return 'modify'
+
+    def _effective_role(self, spec: CommandRequest) -> CommandRole:
+        """Use the request's fixed role; unclassified requests are writes."""
+        return self._normalize_role(spec.role)
 
     def render_breadcrumb(self) -> str:
         """Render the visible intent stack as a breadcrumb string."""

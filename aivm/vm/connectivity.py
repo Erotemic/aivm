@@ -171,6 +171,7 @@ def wait_for_ip(
                         'true',
                     ],
                     sudo=False,
+                    role='read',
                     check=False,
                     capture=True,
                 )
@@ -347,6 +348,7 @@ def wait_for_ssh(
             res = mgr.run(
                 cmd,
                 sudo=False,
+                role='read',
                 check=False,
                 capture=True,
                 timeout=probe_timeout_s,

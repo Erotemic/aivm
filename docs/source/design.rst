@@ -256,9 +256,19 @@ Intent stack semantics
   storage`` -> ``Write cloud-init files``.
 * Breadcrumbs should help operators understand how the current step relates to
   the larger workflow.
-* Command role (read vs modify) should be attached to the command itself when
-  practical; broad parent intent must not incorrectly turn read probes into
-  mutating actions.
+* Declare the command role (read vs modify) on the command itself. An explicit
+  role takes precedence over the nearest intent's default. Without either,
+  assume ``modify``. Neither ``sudo`` nor ``check=False`` implies read-only
+  behavior: a command may partially change state before reporting failure.
+* Resolve this role when the immutable request is declared, not when it is
+  previewed, approved or executed. Deferred requests must not acquire a
+  different role if the intent stack changes. The resolved role is shared by
+  approval, visibility and probe-cache invalidation. The existing policy
+  tables operate on that role; their visibility and approval rules are unchanged.
+* A role is a reviewed statement of intended effect, not a sandbox guarantee.
+  In particular, existing SSH readiness probes use ``accept-new`` and may
+  populate ``known_hosts``. Do not further suppress SSH trust diagnostics or
+  change host-key enrollment as part of routine probe logging work.
 
 Plan and approval semantics
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~

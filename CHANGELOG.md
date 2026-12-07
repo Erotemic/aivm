@@ -4,6 +4,12 @@ We aim to adhere to [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ## Version 0.6.3 - Unreleased
 
+### Command effect classification
+* Resolve command roles at request creation. Tolerating a nonzero exit is
+  never evidence that a privileged command is read-only; unknown effects
+  default to modifying outside an explicitly declared intent. Audit implicit
+  call sites and retain the existing visibility and approval rules.
+
 ### Compact operator transcript
 * Distinguish step headings, concrete command lines, execution results, and
   approval/preview notices using terminal colors without altering plain-text

@@ -48,6 +48,7 @@ def edit_path(path: Path, command: list[str]) -> None:
         [*command, str(path)],
         sudo=False,
         user_driven=True,
+        role='modify',
         check=True,
         capture=False,
     )

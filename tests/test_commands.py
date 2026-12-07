@@ -67,10 +67,11 @@ def test_sudo_command_added_after_plan_approval_requires_confirmation(
     assert prompts, 'late-added sudo command must be confirmed'
 
 
+@pytest.mark.parametrize('role', ['modify', None])
 def test_modify_sudo_command_added_after_plan_approval_prompts(
-    monkeypatch: MonkeyPatch,
+    monkeypatch: MonkeyPatch, role: CommandRole | None,
 ) -> None:
-    """State-changing sudo commands appended post-approval must prompt."""
+    """Late-added sudo writes require approval even with check=False."""
 
     def fake_run(cmd: list[str], **kwargs: Any) -> FakeProc:
         del kwargs
@@ -90,7 +91,8 @@ def test_modify_sudo_command_added_after_plan_approval_prompts(
         mgr.submit(
             ['virsh', 'resume', 'vm'],
             sudo=True,
-            role='modify',
+            role=role,
+            check=False,
             summary='resume VM',
         ).result()
     assert prompts, 'late-added state-changing sudo command must prompt'
@@ -142,6 +144,121 @@ def test_mutation_generation_bumps_only_for_modify_commands(
     assert mgr.mutation_generation == start
     mgr.run(['virsh', 'resume', 'vm'], role='modify')
     assert mgr.mutation_generation == start + 1
+
+
+@pytest.mark.parametrize('sudo', [False, True])
+@pytest.mark.parametrize('check', [False, True])
+@pytest.mark.parametrize('role', [None, 'modify', 'read'])
+def test_command_effect_independent_of_privilege_and_error_handling(
+    monkeypatch: MonkeyPatch, sudo: bool, check: bool, role: CommandRole | None,
+) -> None:
+    """Only an explicit read declaration grants the read-only policy."""
+    prompts = patch_command_runtime(monkeypatch, lambda *a, **kw: FakeProc(0))
+    messages = capture_logs(monkeypatch, 'aivm.commands.log')
+    mgr = CommandManager()
+    request = mgr.request(['example-command'], sudo=sudo, check=check, role=role)
+    expected_role = 'read' if role == 'read' else 'modify'
+    assert request.role == expected_role
+    assert request.run().code == 0
+    assert len(prompts) == (0 if expected_role == 'read' else 1)
+    assert mgr.mutation_generation == (0 if expected_role == 'read' else 1)
+    assert any('RUN' in message and 'example-command' in message
+               for message in messages) == (sudo or expected_role == 'modify')
+
+
+@pytest.mark.parametrize('grouped', [False, True])
+def test_unclassified_tolerant_sudo_write_can_be_declined(
+    monkeypatch: MonkeyPatch, grouped: bool,
+) -> None:
+    """A nonchecking sudo invocation must not bypass ordinary consent."""
+    calls: list[list[str]] = []
+
+    def fake_run(cmd: list[str], **kwargs: Any) -> FakeProc:
+        calls.append(cmd)
+        return FakeProc(0)
+
+    prompts = patch_command_runtime(monkeypatch, fake_run, answer='n')
+    mgr = CommandManager()
+    with pytest.raises(UserDeclinedError):
+        if grouped:
+            with mgr.step('Modify host'):
+                mgr.submit(['mount', '--bind', '/source', '/export'],
+                           sudo=True, check=False)
+        else:
+            mgr.run(['mount', '--bind', '/source', '/export'],
+                    sudo=True, check=False)
+    assert len(prompts) == 1
+    assert not calls
+
+
+@pytest.mark.parametrize('grouped', [False, True])
+def test_tolerated_mutation_failure_invalidates_cache(
+    monkeypatch: MonkeyPatch, grouped: bool,
+) -> None:
+    """A command may have modified state before returning a failure."""
+    prompts = patch_command_runtime(monkeypatch, lambda *a, **kw: FakeProc(3))
+    mgr = CommandManager()
+    if grouped:
+        with mgr.step('Modify host'):
+            execution = mgr.submit(['example-command'], sudo=True, check=False)
+        result = execution.result()
+    else:
+        result = mgr.run(['example-command'], sudo=True, check=False)
+    assert result.code == 3
+    assert len(prompts) == 1
+    assert mgr.mutation_generation == 1
+
+
+def test_request_effect_is_fixed_at_declaration(
+    monkeypatch: MonkeyPatch,
+) -> None:
+    """The same immutable request can be previewed and run in other scopes."""
+    prompts = patch_command_runtime(monkeypatch, lambda *a, **kw: FakeProc(0))
+    messages = capture_logs(monkeypatch, 'aivm.commands.log')
+    mgr = CommandManager()
+    write = mgr.request(['example-write'], sudo=True, check=False)
+    assert write.role == 'modify'
+    with mgr.intent('inspect', role='read'):
+        read = mgr.request(['example-read'], sudo=True, check=False)
+        explicit_write = mgr.request(['explicit-write'], role='modify',
+                                     sudo=True, check=False)
+        with mgr.intent('repair', role='modify'):
+            nested_write = mgr.request(['nested-write'], sudo=True, check=False)
+            explicit_read = mgr.request(['explicit-read'], role='read',
+                                        sudo=True, check=False)
+        assert read.role == 'read'
+        assert explicit_write.role == nested_write.role == 'modify'
+        assert explicit_read.role == 'read'
+        write.preview()
+        assert not any('command (read-only)' in message for message in messages)
+        assert write.run().code == 0
+    assert len(prompts) == 1
+    assert mgr.mutation_generation == 1
+    messages.clear()
+    with mgr.intent('repair', role='modify'):
+        read.preview()
+        assert any('command (read-only)' in message for message in messages)
+        assert read.run().code == 0
+    assert len(prompts) == 1
+    assert mgr.mutation_generation == 1
+
+
+@pytest.mark.parametrize('declared_role', ['read', 'modify'])
+def test_queued_role_survives_intent_scope_exit(
+    monkeypatch: MonkeyPatch, declared_role: CommandRole,
+) -> None:
+    """Plan approval and execution see the role of each queued command."""
+    prompts = patch_command_runtime(monkeypatch, lambda *a, **kw: FakeProc(0))
+    messages = capture_logs(monkeypatch, 'aivm.commands.log')
+    mgr = CommandManager()
+    with mgr.step('Deferred operation'):
+        with mgr.intent('declare work', role=declared_role):
+            execution = mgr.submit(['example-command'], sudo=True, check=False)
+    assert execution.result().code == 0
+    is_read = declared_role == 'read'
+    assert len(prompts) == (0 if is_read else 1)
+    assert mgr.mutation_generation == (0 if is_read else 1)
+    assert any('(read-only)' in message for message in messages) == is_read
 
 
 def test_a_write_is_confirmed_whatever_binary_runs_it(

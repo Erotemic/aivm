@@ -157,7 +157,7 @@ def _run_guest_root_script(
     summary: str,
     detail: str,
     dry_run: bool,
-    role: CommandRole | None = None,
+    role: CommandRole = 'modify',
     check: bool = True,
     allowed_exit_codes: tuple[int, ...] = (0,),
 ) -> CommandResult | None:
@@ -230,7 +230,7 @@ def _run_guest_ssh_script_with_retry(
     summary: str,
     detail: str,
     dry_run: bool,
-    role: CommandRole | None = None,
+    role: CommandRole = 'modify',
     check: bool = True,
     allowed_exit_codes: tuple[int, ...] = (0,),
     connect_timeout_s: int = 15,
