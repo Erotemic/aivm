@@ -11,7 +11,7 @@ from __future__ import annotations
 import os
 import sys
 from contextvars import ContextVar
-from typing import Any, Callable, Self, cast
+from typing import Any, Callable, Self
 
 import kwconf
 from loguru import logger
@@ -66,7 +66,7 @@ class _BaseCommand(kwconf.Config):
 
     @classmethod
     def cli(cls, *args: Any, **kwargs: Any) -> Self:  # type: ignore
-        parsed = cast(Self, super().cli(*args, **kwargs))
+        parsed = super().cli(*args, **kwargs)
         # Some inspection commands have no --dry-run flag because every
         # invocation must be read-only, including the settings lookup here.
         preview = bool(getattr(parsed, 'dry_run', False)) or bool(

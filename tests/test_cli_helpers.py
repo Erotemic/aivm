@@ -371,19 +371,19 @@ from unittest.mock import patch
 from aivm.cli._common import _setup_logging
 from aivm.commands import CommandManager, Elided
 from loguru import logger
-from tests.helpers import FakeProc
+from subprocess import CompletedProcess
 
 sys.stderr.isatty = lambda: os.environ['TEST_TTY'] == '1'
 _setup_logging(1, 1)
 mgr = CommandManager(yes=True)
 with patch('aivm.commands.os.geteuid', return_value=0), \
-     patch('aivm.commands.subprocess.run', side_effect=[FakeProc(3), FakeProc(0)]):
+     patch('aivm.commands.subprocess.run', side_effect=[CompletedProcess([], 3, '', ''), CompletedProcess([], 0, '', '')]):
     with mgr.step('Reconcile <red>literal</red>'):
         mgr.submit(['findmnt', '<red>literal</red>'], role='read',
                    check=False, summary='Inspect export')
         mgr.submit(['mount', '--bind', '/source', '/export'], role='modify')
 # Unprivileged read results may be DEBUG-only. Exercise a visible nonzero.
-with patch('aivm.commands.subprocess.run', return_value=FakeProc(3)):
+with patch('aivm.commands.subprocess.run', return_value=CompletedProcess([], 3, '', '')):
     with mgr.step('Tolerated result'):
         mgr.submit(['test-helper'], role='modify', check=False)
 CommandManager(dry_run=True).preview(['bash', '-c', Elided('echo hello', 'script')])
@@ -397,10 +397,12 @@ logger.error('error marker')
         test_env = {**env, 'TEST_TTY': '1' if tty else '0'}
         if no_color:
             test_env['NO_COLOR'] = '1'
-        return subprocess.run(
+        result = subprocess.run(
             [sys.executable, '-c', code], capture_output=True, text=True,
-            check=True, env=test_env,
-        ).stderr
+            check=False, env=test_env,
+        )
+        assert result.returncode == 0, result.stderr
+        return result.stderr
 
     colored = run(True)
     plain = run(False)
