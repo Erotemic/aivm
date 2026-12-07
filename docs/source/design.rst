@@ -167,6 +167,11 @@ Observability
   visibility policy. ``-vv`` restores timestamps, source locations, full
   execution lines and elided arguments. Approval and dry-run semantics are
   unchanged.
+* Interactive transcripts use bold step headings, cyan command lines, green
+  zero exit codes, and yellow nonzero exit codes, dry-run markers and approval
+  notices. Color does not encode additional information: a tolerated nonzero
+  exit is not necessarily an error. Redirected logs and ``NO_COLOR`` retain
+  the same text without styling.
 
 
 CLI and Code Architecture

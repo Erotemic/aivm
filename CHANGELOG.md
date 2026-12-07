@@ -5,6 +5,9 @@ We aim to adhere to [semantic versioning](https://semver.org/spec/v2.0.0.html).
 ## Version 0.6.3 - Unreleased
 
 ### Compact operator transcript
+* Distinguish step headings, concrete command lines, execution results, and
+  approval/preview notices using terminal colors without altering plain-text
+  transcripts or the existing verbosity policy.
 * Use concise INFO-level formatting while retaining diagnostic source locations
   and timestamps at DEBUG/TRACE. Grouped steps preview concrete commands once,
   then identify their execution and exit status by number; late or changed

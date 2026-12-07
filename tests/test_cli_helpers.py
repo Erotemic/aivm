@@ -356,3 +356,64 @@ logger.trace('trace marker')
         )
         assert 'debug marker' in result.stderr
         assert ('trace marker' in result.stderr) == (verbosity == 3)
+
+
+def test_transcript_colors_preserve_plain_text_and_command_arguments() -> None:
+    """Exercise the real log sink, not the plain-message test recorder."""
+    import os
+    import subprocess
+    import sys
+
+    code = r'''
+import os
+import sys
+from unittest.mock import patch
+from aivm.cli._common import _setup_logging
+from aivm.commands import CommandManager, Elided
+from loguru import logger
+from tests.helpers import FakeProc
+
+sys.stderr.isatty = lambda: os.environ['TEST_TTY'] == '1'
+_setup_logging(1, 1)
+mgr = CommandManager(yes=True)
+with patch('aivm.commands.os.geteuid', return_value=0), \
+     patch('aivm.commands.subprocess.run', side_effect=[FakeProc(3), FakeProc(0)]):
+    with mgr.step('Reconcile <red>literal</red>'):
+        mgr.submit(['findmnt', '<red>literal</red>'], role='read',
+                   check=False, summary='Inspect export')
+        mgr.submit(['mount', '--bind', '/source', '/export'], role='modify')
+# Unprivileged read results may be DEBUG-only. Exercise a visible nonzero.
+with patch('aivm.commands.subprocess.run', return_value=FakeProc(3)):
+    with mgr.step('Tolerated result'):
+        mgr.submit(['test-helper'], role='modify', check=False)
+CommandManager(dry_run=True).preview(['bash', '-c', Elided('echo hello', 'script')])
+logger.warning('warning marker')
+logger.error('error marker')
+'''
+    env = os.environ.copy()
+    env.pop('NO_COLOR', None)
+
+    def run(tty: bool, no_color: bool = False) -> str:
+        test_env = {**env, 'TEST_TTY': '1' if tty else '0'}
+        if no_color:
+            test_env['NO_COLOR'] = '1'
+        return subprocess.run(
+            [sys.executable, '-c', code], capture_output=True, text=True,
+            check=True, env=test_env,
+        ).stderr
+
+    colored = run(True)
+    plain = run(False)
+    assert '\x1b[' not in plain
+    assert run(True, no_color=True) == plain
+    assert re.sub(r'\x1b\[[0-9;]*m', '', colored) == plain
+    assert '\x1b[2mINFO:' in colored
+    assert '\x1b[1mStep: Reconcile <red>literal</red>' in colored
+    assert "\x1b[36mfindmnt '<red>literal</red>'" in colored
+    assert '\x1b[36mmount --bind /source /export' in colored
+    assert '\x1b[32mEXIT [2]: 0' in colored
+    assert '\x1b[33mEXIT [1]: 3' in colored
+    assert '\x1b[33mDRYRUN:' in colored
+    assert '<<OMITTED script>>' in plain
+    assert 'WARNING: warning marker' in plain
+    assert 'ERROR: error marker' in plain

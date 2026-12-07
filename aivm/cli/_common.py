@@ -11,7 +11,7 @@ from __future__ import annotations
 import os
 import sys
 from contextvars import ContextVar
-from typing import Any, Self, cast
+from typing import Any, Callable, Self, cast
 
 import kwconf
 from loguru import logger
@@ -215,6 +215,13 @@ def _resolve_cfg_auto_approve_readonly_sudo(
     return auto_approve_readonly_sudo
 
 
+def _compact_log_format(record: Any) -> str:
+    """Keep INFO labels from competing visually with command lines."""
+    if record['level'].name == 'INFO':
+        return '<dim>{level}:</dim> {message}\n{exception}'
+    return '<level>{level}: {message}</level>\n{exception}'
+
+
 def _setup_logging(args_verbose: int, cfg_verbosity: int) -> None:
     global _LAST_LOGGING_STATE
     effective_verbosity = args_verbose if args_verbose > 0 else cfg_verbosity
@@ -233,14 +240,14 @@ def _setup_logging(args_verbose: int, cfg_verbosity: int) -> None:
     # Default logs are an operator transcript, not a Python stack trace.
     # Keep the original attribution when explicitly asking for diagnostics.
     if level in {'DEBUG', 'TRACE'}:
-        log_format = (
+        log_format: str | Callable[[Any], str] = (
             '<green>{time:YYYY-MM-DD HH:mm:ss.SSS}</green> | '
             '<level>{level: <8}</level> | '
             '<cyan>{name}</cyan>:<cyan>{function}</cyan>:<cyan>{line}</cyan> - '
             '<level>{message}</level>'
         )
     else:
-        log_format = '<level>{level}: {message}</level>'
+        log_format = _compact_log_format
     logger.add(sys.stderr, level=level, colorize=colorize, format=log_format)
     _LAST_LOGGING_STATE = state
     log.debug(
