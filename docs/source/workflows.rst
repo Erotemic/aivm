@@ -270,6 +270,23 @@ Attachment mode rules:
   attaches can still replay on the next boot once the persistent-root mapping and
   manifest are in place.
 
+Moving an existing persistent attachment to a different filesystem:
+
+* Keep a symlink at the former host path if you want AIVM to find the saved
+  record from either path. Run ``aivm attach .`` explicitly to reauthorize the
+  current directory object while retaining the saved guest destination and
+  access mode. Stop work using the affected attachment first.
+* If an earlier detach was interrupted, retry ``aivm detach .`` before
+  attaching again. Specify ``--guest_dst`` on the new attachment if you want
+  to retain its former guest destination. Detach now reconciles only that
+  attachment, not every folder on the VM.
+* Ordinary ``aivm code`` and ``aivm ssh`` do not reauthorize changed saved
+  source identities. The explicit maintenance command
+  ``aivm vm persistent-host-replay --trust_current_paths`` remains available
+  for deliberate VM-wide identity refreshes, but is not required to detach a
+  single folder. Its ``--dry_run`` previews the operation without changing
+  the pins or executing host commands.
+
 ``aivm code --mode git .`` specifics:
 
 * New folder: attaches in ``git`` mode, with default guest path matching the

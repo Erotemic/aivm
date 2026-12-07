@@ -4,6 +4,17 @@ We aim to adhere to [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ## Version 0.6.3 - Unreleased
 
+### Persistent attachment relocation and detach recovery
+* Scope persistent detach to its own host export and guest mount; unrelated
+  stale sources or pending detaches no longer trigger global reconciliation.
+* Preserve persisted source names and filesystem identity pins until explicit
+  reauthorization. An explicit attach can update a relocated active source
+  without duplicating its record; foreground code/SSH cannot silently repin it.
+* Detect bind mounts using kernel mount IDs from held file descriptors; verify
+  unmount completion and remove disabled token directories even when empty.
+* Preview the conditional persistent-root VM mapping without requesting an
+  unavailable `virsh dumpxml` result in dry-run mode.
+
 
 ## Version 0.6.2 - Released 2026-11-17
 

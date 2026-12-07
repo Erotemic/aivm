@@ -23,7 +23,7 @@ from .models import (
     STORE_SCHEMA_VERSION,
     VMEntry,
 )
-from .parse import _norm_dir
+from .parse import _lexical_dir, _norm_dir
 
 
 def upsert_vm(reg: Store, cfg: AgentVMConfig) -> None:
@@ -163,7 +163,11 @@ def upsert_attachment(
         if legacy and legacy not in seen:
             seen.add(legacy)
             paths.append(legacy)
-    norm = _norm_dir(host_path)
+    norm = (
+        _lexical_dir(host_path)
+        if mode == 'persistent' and source_dev > 0 and source_ino > 0
+        else _norm_dir(host_path)
+    )
     owner_principal_id = str(owner_principal_id or '').strip()
     mirror_home = normalize_mirror_home_policy(mirror_home)
     existing = [
@@ -205,13 +209,19 @@ def remove_attachment(
     vm_name: str,
     owner_principal_id: str | None = None,
 ) -> bool:
-    norm = _norm_dir(host_path)
+    norm = _lexical_dir(host_path)
     vm_name = str(vm_name).strip()
     owner = (
         None
         if owner_principal_id is None
         else str(owner_principal_id or '').strip()
     )
+    if not any(
+        a.host_path == norm and a.vm_name == vm_name
+        and (owner is None or a.owner_principal_id == owner)
+        for a in reg.attachments
+    ):
+        norm = _norm_dir(host_path)
     orig_n = len(reg.attachments)
     reg.attachments = [
         a

@@ -181,8 +181,13 @@ def _record_attachment(
     owner_principal_id: str = '',
     mirror_home: str = MIRROR_HOME_AUTO,
     source_identity: FilesystemIdentity | None = None,
+    authorize_source_change: bool = False,
 ) -> Path:
-    """Persist one owner-scoped attachment under the store lock."""
+    """Persist one owner-scoped attachment under the store lock.
+
+    Existing persistent source pins may change only on explicit attach, not
+    incidental registration during ssh/code session preparation.
+    """
     lexical_str = str(host_src.expanduser().absolute())
     resolved_str = str(host_src.resolve())
     owner = str(owner_principal_id or '').strip()
@@ -205,6 +210,41 @@ def _record_attachment(
             owner_principal_id=(owner if owner else None),
         )
         aliases = list(existing.host_lexical_paths or []) if existing else []
+        if existing is not None and mode == ATTACHMENT_MODE_PERSISTENT:
+            if existing.state != 'active':
+                raise AIVMError(
+                    f'Attachment {existing.host_path} is still detaching. '
+                    f'Run aivm detach {host_src} before attaching again.'
+                )
+            changed = (
+                existing.host_path != resolved_str
+                or (existing.source_dev, existing.source_ino) != (source_dev, source_ino)
+            )
+            if changed and not authorize_source_change:
+                raise AIVMError(
+                    f'Persistent attachment source changed: {existing.host_path} '
+                    f'-> {resolved_str}. Run aivm attach {host_src} to explicitly '
+                    'authorize the current directory before opening a session.'
+                )
+            if changed:
+                if any(
+                    item is not existing and item.vm_name == cfg.vm.name
+                    and item.owner_principal_id == owner
+                    and item.host_path == resolved_str
+                    for item in reg.attachments
+                ):
+                    raise AIVMError(
+                        f'Cannot relocate attachment: {resolved_str} already has a record.'
+                    )
+                logger.warning(
+                    'Explicit attach reauthorizes persistent source {} -> {}',
+                    existing.host_path, resolved_str,
+                )
+                if existing.host_path != resolved_str and existing.host_path not in aliases:
+                    aliases.append(existing.host_path)
+                # Keep the selected record's identity and avoid a duplicate
+                # under the new canonical path when upsert replaces it.
+                existing.host_path = resolved_str
         if lexical_str != resolved_str and lexical_str not in aliases:
             aliases.append(lexical_str)
         upsert_network(reg, network=cfg.network, firewall=cfg.firewall)

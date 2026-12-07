@@ -1086,3 +1086,32 @@ def test_nonsudo_running_probe_pins_c_locale(
 
     assert _probe_vm_running_nonsudo('vm-locale') is expected
     assert rec.calls and all(is_locale_pinned(call) for call in rec.calls)
+
+
+def test_explicit_attach_reauthorizes_relocated_source_not_foreground(tmp_path: Path) -> None:
+    cfg = AgentVMConfig()
+    cfg.vm.name = 'vm-project'
+    path = tmp_path / 'config.toml'
+    original = tmp_path / 'project'
+    original.mkdir()
+    record = partial(
+        _record_attachment, cfg, path, mode='persistent', access='ro',
+        guest_dst='/workspace/project', tag='existing-token',
+    )
+    record(host_src=original)
+    before = _only_attachment(path)
+    original.rename(tmp_path / 'old-object')
+    relocated = tmp_path / 'relocated'
+    relocated.mkdir()
+    original.symlink_to(relocated, target_is_directory=True)
+    with pytest.raises(AIVMError, match='source changed'):
+        record(host_src=original)
+    assert _only_attachment(path) == before
+    record(host_src=original, authorize_source_change=True)
+    after = _only_attachment(path)
+    assert after.host_path == str(relocated)
+    assert after.host_lexical_paths == [str(original)]
+    assert after.tag == before.tag
+    assert after.guest_dst == before.guest_dst
+    assert after.access == before.access
+    assert after.source_ino == relocated.stat().st_ino

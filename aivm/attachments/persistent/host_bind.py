@@ -150,8 +150,19 @@ def _approved_binds_already_applied(
             return False
         token = str(record.get('shared_root_token') or '')
         if not bool(record.get('enabled', True)):
-            if only_guest_dst and token and token in mounted:
-                return False
+            if token:
+                # Removal must quarantine even an unmounted token
+                # directory, not leave an empty export visible to the guest.
+                try:
+                    (export_root / token).lstat()
+                except FileNotFoundError:
+                    pass
+                except OSError:
+                    return False
+                else:
+                    return False
+                if token in mounted:
+                    return False
             continue
         if not token:
             return False
@@ -203,7 +214,8 @@ def _mounted_child_names(
     with the export root -- both on the host root filesystem, which is the
     normal AIVM layout -- produces no such change. It reports False for a
     perfectly live bind. The privileged replay helper already consults the
-    real table via ``mountpoint(1)``; this is the unprivileged equivalent.
+    kernel mount IDs through held descriptors; this is the path-based,
+    unprivileged equivalent.
 
     Returns None when the table cannot be read, which every caller must
     treat as "assume there is work to do".
@@ -600,7 +612,7 @@ def _reconcile_persistent_host_exports(
     records = manifest._persistent_attachment_records_for_vm(
         cfg,
         cfg_path,
-        only_guest_dst=(only_guest_dst if preserve_live_binds else ''),
+        only_guest_dst=only_guest_dst,
     )
     unavailable: tuple[tuple[str, str, str], ...] = ()
     if records or manifest._persistent_host_replay_state_needed(cfg, cfg_path):
@@ -655,6 +667,15 @@ def _ensure_persistent_root_vm_mapping(
 ) -> None:
     source = str(_persistent_root_host_dir(cfg))
     tag = PERSISTENT_ROOT_VIRTIOFS_TAG
+    if dry_run:
+        # CommandManager deliberately does not fabricate results for reads in
+        # dry-run mode. Describe the conditional mapping without a dumpxml
+        # result or an attempted mutation.
+        print(
+            f'DRYRUN: would inspect VM {cfg.vm.name} and ensure virtiofs '
+            f'mapping {source} -> {tag} if missing'
+        )
+        return
     # vm_share_mappings escalates to sudo internally only when the
     # unprivileged read fails, so one call covers both cases.
     mappings = vm_share_mappings(cfg, use_sudo=True)

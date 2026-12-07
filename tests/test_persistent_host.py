@@ -20,6 +20,7 @@ import os
 import shlex
 import shutil
 import subprocess
+import sys
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any, Callable
@@ -1394,17 +1395,13 @@ def test_persistent_host_replay_dry_run_executes_nothing(
     save_store(store, cfg_path)
     _redirect_appdir(monkeypatch, tmp_path)
     _redirect_replay_state_dir(monkeypatch, tmp_path)
-    activate_manager(monkeypatch)
-
-    # The virtiofs-mapping probe is a legitimate read; everything else --
-    # notably the sudo replay helper, mkdir, install, systemctl -- is strict.
-    rec = command_recorder(
-        monkeypatch, {'virsh': FakeProc(stdout='<domain/>')}
-    )
+    activate_manager(monkeypatch, dry_run=True)
+    rec = command_recorder(monkeypatch)
 
     _reconcile_persistent_host_binds(cfg, cfg_path, dry_run=True)
 
-    assert [cmd for cmd in rec.normalized if cmd[0] != 'virsh'] == []
+    # A real dry-run manager does not return a fabricated dumpxml result.
+    assert rec.normalized == []
 
 
 def test_running_foreground_export_ignores_unrelated_unapproved_registration(
@@ -1828,11 +1825,12 @@ def test_host_replay_lazily_detaches_genuinely_busy_child(
             return Result(0)
         if cmd[0] == 'umount':
             return Result(32, stderr='target is busy')
-        if cmd[0] == 'mountpoint':
-            return Result(0)
         raise AssertionError(cmd)
 
     helper.run = fake_run
+    # Simulate the actual kernel mount check before/after lazy detach.
+    mounted = iter([True, False])
+    helper.is_mountpoint_child = lambda *_args: next(mounted)
     try:
         helper.unmount_child(root_fd, 'token')
     finally:
@@ -1841,7 +1839,6 @@ def test_host_replay_lazily_detaches_genuinely_busy_child(
     target = f'/proc/self/fd/{root_fd}/token'
     assert calls == [
         ['umount', target],
-        ['mountpoint', '-q', target],
         ['umount', '--lazy', target],
     ]
 
@@ -2502,3 +2499,70 @@ def test_host_replay_probe_source_rejects_symlink(tmp_path: Path) -> None:
 
     with pytest.raises(OSError):
         helper.main(['--probe-source', str(alias)])
+
+
+def test_scoped_disabled_token_requires_absence_not_just_unmounted(tmp_path: Path) -> None:
+    manifest, root, mountinfo = _approved_manifest_for(tmp_path, mounted=())
+    payload = json.loads(manifest.read_text())
+    payload['records'][0]['enabled'] = False
+    manifest.write_text(json.dumps(payload))
+    assert not _approved_binds_already_applied(
+        manifest, root, mountinfo=mountinfo, only_guest_dst='/workspace/a',
+    )
+    (root / 'token-a').rmdir()
+    assert _approved_binds_already_applied(
+        manifest, root, mountinfo=mountinfo, only_guest_dst='/workspace/a',
+    )
+
+
+def test_host_replay_mount_id_detects_mount_without_path_utility(tmp_path: Path) -> None:
+    helper = _load_host_replay_helper(tmp_path)
+    fd = helper.open_absolute_directory(tmp_path, label='ordinary directory')
+    proc_fd = helper.open_absolute_directory('/proc', label='proc mount')
+    try:
+        helper.run = lambda *_a, **_k: pytest.fail('mount detection must use held fds')
+        assert not helper.is_mountpoint_fd(fd)
+        assert helper.is_mountpoint_fd(proc_fd)
+    finally:
+        os.close(fd)
+        os.close(proc_fd)
+
+
+def test_host_replay_rejects_unmount_that_leaves_an_export(tmp_path: Path) -> None:
+    helper = _load_host_replay_helper(tmp_path)
+    root = tmp_path / 'export'
+    root.mkdir()
+    fd = helper.open_absolute_directory(root, label='export root')
+    helper.run = lambda *_a, **_k: subprocess.CompletedProcess([], 0)
+    helper.is_mountpoint_child = lambda *_a: True
+    try:
+        with pytest.raises(RuntimeError, match='still mounted'):
+            helper.unmount_child(fd, 'token')
+    finally:
+        os.close(fd)
+
+
+def test_real_host_replay_relocation_in_private_namespace(tmp_path: Path) -> None:
+    """Exercise the installed helper with real binds and a second filesystem."""
+    if not shutil.which('unshare') or not shutil.which('mount'):
+        pytest.skip('Linux namespace/mount tools unavailable')
+    prefix = ['unshare', '-Ur', '-m', '--propagation', 'private']
+    probe_dir = tmp_path / 'probe'
+    probe_dir.mkdir()
+    probe = subprocess.run(
+        [*prefix, 'sh', '-c', 'mount -t tmpfs tmpfs "$1" && umount "$1"',
+         'sh', str(probe_dir)],
+        capture_output=True, text=True,
+    )
+    if probe.returncode:
+        pytest.skip(f'private mount namespace unavailable: {probe.stderr.strip()}')
+    script = Path(__file__).with_name('persistent_host_namespace_case.py')
+    helper = tmp_path / 'replay.py'
+    helper.write_text(persistent_host_replay_python(), encoding='utf-8')
+    result = subprocess.run(
+        [*prefix, sys.executable, str(script), str(helper),
+         os.readlink('/proc/self/ns/mnt')],
+        capture_output=True, text=True, timeout=60,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert 'PASS: real same-filesystem binds' in result.stdout
