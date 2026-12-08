@@ -67,10 +67,11 @@ def test_sudo_command_added_after_plan_approval_requires_confirmation(
     assert prompts, 'late-added sudo command must be confirmed'
 
 
+@pytest.mark.parametrize('role', ['modify', None])
 def test_modify_sudo_command_added_after_plan_approval_prompts(
-    monkeypatch: MonkeyPatch,
+    monkeypatch: MonkeyPatch, role: CommandRole | None,
 ) -> None:
-    """State-changing sudo commands appended post-approval must prompt."""
+    """Late-added sudo writes require approval even with check=False."""
 
     def fake_run(cmd: list[str], **kwargs: Any) -> FakeProc:
         del kwargs
@@ -90,7 +91,8 @@ def test_modify_sudo_command_added_after_plan_approval_prompts(
         mgr.submit(
             ['virsh', 'resume', 'vm'],
             sudo=True,
-            role='modify',
+            role=role,
+            check=False,
             summary='resume VM',
         ).result()
     assert prompts, 'late-added state-changing sudo command must prompt'
@@ -142,6 +144,121 @@ def test_mutation_generation_bumps_only_for_modify_commands(
     assert mgr.mutation_generation == start
     mgr.run(['virsh', 'resume', 'vm'], role='modify')
     assert mgr.mutation_generation == start + 1
+
+
+@pytest.mark.parametrize('sudo', [False, True])
+@pytest.mark.parametrize('check', [False, True])
+@pytest.mark.parametrize('role', [None, 'modify', 'read'])
+def test_command_effect_independent_of_privilege_and_error_handling(
+    monkeypatch: MonkeyPatch, sudo: bool, check: bool, role: CommandRole | None,
+) -> None:
+    """Only an explicit read declaration grants the read-only policy."""
+    prompts = patch_command_runtime(monkeypatch, lambda *a, **kw: FakeProc(0))
+    messages = capture_logs(monkeypatch, 'aivm.commands.log')
+    mgr = CommandManager()
+    request = mgr.request(['example-command'], sudo=sudo, check=check, role=role)
+    expected_role = 'read' if role == 'read' else 'modify'
+    assert request.role == expected_role
+    assert request.run().code == 0
+    assert len(prompts) == (0 if expected_role == 'read' else 1)
+    assert mgr.mutation_generation == (0 if expected_role == 'read' else 1)
+    assert any('RUN' in message and 'example-command' in message
+               for message in messages) == (sudo or expected_role == 'modify')
+
+
+@pytest.mark.parametrize('grouped', [False, True])
+def test_unclassified_tolerant_sudo_write_can_be_declined(
+    monkeypatch: MonkeyPatch, grouped: bool,
+) -> None:
+    """A nonchecking sudo invocation must not bypass ordinary consent."""
+    calls: list[list[str]] = []
+
+    def fake_run(cmd: list[str], **kwargs: Any) -> FakeProc:
+        calls.append(cmd)
+        return FakeProc(0)
+
+    prompts = patch_command_runtime(monkeypatch, fake_run, answer='n')
+    mgr = CommandManager()
+    with pytest.raises(UserDeclinedError):
+        if grouped:
+            with mgr.step('Modify host'):
+                mgr.submit(['mount', '--bind', '/source', '/export'],
+                           sudo=True, check=False)
+        else:
+            mgr.run(['mount', '--bind', '/source', '/export'],
+                    sudo=True, check=False)
+    assert len(prompts) == 1
+    assert not calls
+
+
+@pytest.mark.parametrize('grouped', [False, True])
+def test_tolerated_mutation_failure_invalidates_cache(
+    monkeypatch: MonkeyPatch, grouped: bool,
+) -> None:
+    """A command may have modified state before returning a failure."""
+    prompts = patch_command_runtime(monkeypatch, lambda *a, **kw: FakeProc(3))
+    mgr = CommandManager()
+    if grouped:
+        with mgr.step('Modify host'):
+            execution = mgr.submit(['example-command'], sudo=True, check=False)
+        result = execution.result()
+    else:
+        result = mgr.run(['example-command'], sudo=True, check=False)
+    assert result.code == 3
+    assert len(prompts) == 1
+    assert mgr.mutation_generation == 1
+
+
+def test_request_effect_is_fixed_at_declaration(
+    monkeypatch: MonkeyPatch,
+) -> None:
+    """The same immutable request can be previewed and run in other scopes."""
+    prompts = patch_command_runtime(monkeypatch, lambda *a, **kw: FakeProc(0))
+    messages = capture_logs(monkeypatch, 'aivm.commands.log')
+    mgr = CommandManager()
+    write = mgr.request(['example-write'], sudo=True, check=False)
+    assert write.role == 'modify'
+    with mgr.intent('inspect', role='read'):
+        read = mgr.request(['example-read'], sudo=True, check=False)
+        explicit_write = mgr.request(['explicit-write'], role='modify',
+                                     sudo=True, check=False)
+        with mgr.intent('repair', role='modify'):
+            nested_write = mgr.request(['nested-write'], sudo=True, check=False)
+            explicit_read = mgr.request(['explicit-read'], role='read',
+                                        sudo=True, check=False)
+        assert read.role == 'read'
+        assert explicit_write.role == nested_write.role == 'modify'
+        assert explicit_read.role == 'read'
+        write.preview()
+        assert not any('command (read-only)' in message for message in messages)
+        assert write.run().code == 0
+    assert len(prompts) == 1
+    assert mgr.mutation_generation == 1
+    messages.clear()
+    with mgr.intent('repair', role='modify'):
+        read.preview()
+        assert any('command (read-only)' in message for message in messages)
+        assert read.run().code == 0
+    assert len(prompts) == 1
+    assert mgr.mutation_generation == 1
+
+
+@pytest.mark.parametrize('declared_role', ['read', 'modify'])
+def test_queued_role_survives_intent_scope_exit(
+    monkeypatch: MonkeyPatch, declared_role: CommandRole,
+) -> None:
+    """Plan approval and execution see the role of each queued command."""
+    prompts = patch_command_runtime(monkeypatch, lambda *a, **kw: FakeProc(0))
+    messages = capture_logs(monkeypatch, 'aivm.commands.log')
+    mgr = CommandManager()
+    with mgr.step('Deferred operation'):
+        with mgr.intent('declare work', role=declared_role):
+            execution = mgr.submit(['example-command'], sudo=True, check=False)
+    assert execution.result().code == 0
+    is_read = declared_role == 'read'
+    assert len(prompts) == (0 if is_read else 1)
+    assert mgr.mutation_generation == (0 if is_read else 1)
+    assert any('(read-only)' in message for message in messages) == is_read
 
 
 def test_a_write_is_confirmed_whatever_binary_runs_it(
@@ -1172,7 +1289,7 @@ def test_manager_dry_run_renders_plan_without_execution_or_approval(
     with pytest.raises(CommandNotExecutedError, match='dry run'):
         handle.result()
     assert 'DRYRUN: Step: Change demo state' in messages
-    assert any('command:\nsudo virsh start demo-vm' in m for m in messages)
+    assert '  [1] Start demo VM\nsudo virsh start demo-vm' in messages
 
 
 def test_manager_dry_run_stops_when_command_result_is_required(
@@ -1362,3 +1479,365 @@ def test_spawn_never_escalates_under_any_privilege_mode(
         CommandManager.activate(mgr)
         assert mgr.spawn(['helper', '--serve'], role='read') is not None
     assert seen == [['helper', '--serve']] * 3
+
+
+def test_plan_transcript_shows_commands_once_and_records_execution(
+    monkeypatch: MonkeyPatch,
+) -> None:
+    messages = capture_logs(monkeypatch, 'aivm.commands.log')
+    calls: list[list[str]] = []
+
+    def fake_run(cmd: list[str], **kwargs: Any) -> FakeProc:
+        calls.append(cmd)
+        return FakeProc(3 if 'findmnt' in cmd else 0, '', '')
+
+    prompts = patch_command_runtime(monkeypatch, fake_run)
+    mgr = CommandManager()
+    with mgr.step('Reconcile export'):
+        mgr.submit(
+            ['findmnt', '--mountpoint', '/export'], sudo=True,
+            role='read', check=False, summary='Inspect export',
+        )
+        mgr.submit(
+            ['mount', '--bind', '/source', '/export'], sudo=True,
+            role='modify', summary='Mount export',
+        )
+    assert prompts == ['Approve this step? [y]es/[a]ll/[s]how/[N]o: ']
+    assert calls == [
+        ['sudo', 'findmnt', '--mountpoint', '/export'],
+        ['sudo', 'mount', '--bind', '/source', '/export'],
+    ]
+    assert messages == [
+        'Step: Reconcile export',
+        '  [1] Inspect export (read-only)\nsudo findmnt --mountpoint /export',
+        '  [2] Mount export\nsudo mount --bind /source /export',
+        'RUN [1] Reconcile export',
+        'Check [1] returned nonzero: Inspect export',
+        'RUN [2] Reconcile export',
+    ]
+
+
+def test_plan_transcript_verbose_retains_full_execution_and_payload(
+    monkeypatch: MonkeyPatch,
+) -> None:
+    messages = capture_logs(
+        monkeypatch, 'aivm.commands.log', levels=('info', 'warning', 'debug'),
+    )
+    patch_command_runtime(monkeypatch, lambda cmd, **kw: FakeProc(0, '', ''))
+    mgr = CommandManager(yes=True)
+    script = 'echo ' + 'x' * 600
+    with mgr.step('Run script'):
+        mgr.submit(
+            ['bash', '-c', Elided(script, 'generated script')],
+            sudo=True, role='modify',
+        )
+    assert 'RUN [1] Run script' in messages
+    assert any(m.startswith('RUN [1] Run script:\nsudo bash -c ') for m in messages)
+    assert any('raw command:' in m and script in m for m in messages)
+    assert 'EXIT [1]: 0' in messages
+
+
+def test_plan_transcript_late_additions_are_not_suppressed(
+    monkeypatch: MonkeyPatch,
+) -> None:
+    messages = capture_logs(monkeypatch, 'aivm.commands.log')
+    patch_command_runtime(monkeypatch, lambda cmd, **kw: FakeProc(0, '', ''))
+    mgr = CommandManager(yes=True)
+    with mgr.step('Extend export'):
+        mgr.run(['mkdir', '-p', '/export'], role='modify')
+        mgr.run(['mount', '--bind', '/source', '/export'], sudo=True, role='modify')
+    assert 'RUN [1] Extend export' in messages
+    assert 'RUN [2] Extend export:\nsudo mount --bind /source /export' in messages
+    assert not any(m.startswith('EXIT [') for m in messages)
+
+
+def test_plan_transcript_changed_sudo_prefix_is_not_suppressed(
+    monkeypatch: MonkeyPatch,
+) -> None:
+    messages = capture_logs(monkeypatch, 'aivm.commands.log')
+
+    def fake_run(cmd: list[str], **kwargs: Any) -> FakeProc:
+        monkeypatch.setattr('aivm.commands.sys.stdin.isatty', lambda: False)
+        return FakeProc(0, '', '')
+
+    patch_command_runtime(monkeypatch, fake_run)
+    mgr = CommandManager(yes=True)
+    with mgr.step('Reconcile export'):
+        mgr.submit(['mkdir', '-p', '/export'], role='modify')
+        mgr.submit(['mount', '--bind', '/source', '/export'], sudo=True, role='modify')
+    assert 'RUN [2] Reconcile export:\nsudo -n mount --bind /source /export' in messages
+
+
+@pytest.mark.parametrize('answer', ['y', 'n'])
+def test_plan_transcript_does_not_claim_unexecuted_or_failed_success(
+    monkeypatch: MonkeyPatch, answer: str,
+) -> None:
+    messages = capture_logs(
+        monkeypatch, 'aivm.commands.log', levels=('info', 'warning', 'error'),
+    )
+    calls: list[list[str]] = []
+
+    def fake_run(cmd: list[str], **kwargs: Any) -> FakeProc:
+        calls.append(cmd)
+        return FakeProc(1, '', 'mount failed')
+
+    patch_command_runtime(monkeypatch, fake_run, answer=answer)
+    mgr = CommandManager()
+    error = CommandError if answer == 'y' else UserDeclinedError
+    with pytest.raises(error):
+        with mgr.step('Reconcile exports'):
+            mgr.submit(['mount', '--bind', '/a', '/b'], sudo=True, role='modify')
+            mgr.submit(['mount', '--bind', '/c', '/d'], sudo=True, role='modify')
+    assert not any(m.startswith(('EXIT [', 'RUN [2]')) for m in messages)
+    if answer == 'y':
+        assert calls == [['sudo', 'mount', '--bind', '/a', '/b']]
+        assert 'RUN [1] Reconcile exports' in messages
+        assert any('Command failed code=1' in m and 'mount failed' in m for m in messages)
+    else:
+        assert calls == []
+        assert not any(m.startswith('RUN [') for m in messages)
+
+
+def test_plan_transcript_dry_run_previews_late_additions(
+    monkeypatch: MonkeyPatch,
+) -> None:
+    messages = capture_logs(monkeypatch, 'aivm.commands.log')
+    calls: list[list[str]] = []
+    def unexpected_run(cmd: list[str], **kwargs: Any) -> FakeProc:
+        calls.append(cmd)
+        raise AssertionError(f'Dry run executed {cmd!r}')
+
+    patch_command_runtime(monkeypatch, unexpected_run)
+    mgr = CommandManager(dry_run=True)
+    with mgr.step('Reconcile exports'):
+        first = mgr.submit(['mount', '--bind', '/a', '/b'], sudo=True, role='modify')
+        with pytest.raises(CommandNotExecutedError):
+            first.result()
+        mgr.submit(['mount', '--bind', '/c', '/d'], sudo=True, role='modify')
+    assert calls == []
+    assert sum('sudo mount --bind /a /b' in m for m in messages) == 1
+    assert sum('sudo mount --bind /c /d' in m for m in messages) == 1
+    assert not any(m.startswith(('RUN [', 'EXIT [')) for m in messages)
+
+
+@pytest.mark.parametrize('debug', [False, True])
+@pytest.mark.parametrize('mixed', [False, True])
+def test_automatic_plan_defers_local_probe_transcript(
+    monkeypatch: MonkeyPatch, debug: bool, mixed: bool,
+) -> None:
+    calls: list[list[str]] = []
+
+    def fake_run(cmd: list[str], **kwargs: Any) -> FakeProc:
+        calls.append(cmd)
+        return FakeProc(0)
+
+    prompts = patch_command_runtime(monkeypatch, fake_run)
+    levels = ('info', 'warning', 'error', 'debug') if debug else ('info', 'warning', 'error')
+    messages = capture_logs(monkeypatch, 'aivm.commands.log', levels=levels)
+    mgr = CommandManager(yes=True)
+    with mgr.step('Inspect and reconcile', why='Check before changing state'):
+        probe = mgr.submit(['findmnt', '/export'], role='read', check=False)
+        mgr.submit(['env', 'LC_ALL=C', 'virsh', 'domstate', 'vm'], role='read')
+        if mixed:
+            mgr.submit(['mount', '--bind', '/source', '/export'], role='modify')
+    assert prompts == []
+    assert probe.result().code == 0
+    assert calls[:2] == [['findmnt', '/export'], ['env', 'LC_ALL=C', 'virsh', 'domstate', 'vm']]
+    assert len(calls) == (3 if mixed else 2)
+    assert mgr.mutation_generation == int(mixed)
+    assert any('findmnt /export' in m for m in messages) == debug
+    assert any('virsh domstate vm' in m for m in messages) == debug
+    assert ('EXIT [1]: 0' in messages) == debug
+    assert ('EXIT [2]: 0' in messages) == debug
+    assert ('Step: Inspect and reconcile' in messages) == (debug or mixed)
+    assert ('Why: Check before changing state' in messages) == (debug or mixed)
+    if mixed:
+        assert '  2 routine read-only command(s) at -vv' in messages
+        assert '  [3] Command\nmount --bind /source /export' in messages
+        assert 'RUN [3] Inspect and reconcile' in messages
+        assert ('EXIT [3]: 0' in messages) == debug
+    elif not debug:
+        assert messages == []
+
+
+@pytest.mark.parametrize('answer', ['y', 'n'])
+def test_interactive_plan_shows_every_probe_before_approval(
+    monkeypatch: MonkeyPatch, answer: str,
+) -> None:
+    messages = capture_logs(monkeypatch, 'aivm.commands.log')
+    calls: list[list[str]] = []
+
+    def fake_run(cmd: list[str], **kwargs: Any) -> FakeProc:
+        calls.append(cmd)
+        return FakeProc(0)
+
+    patch_command_runtime(monkeypatch, fake_run)
+
+    def approve(prompt: str) -> str:
+        assert any('findmnt /export' in m for m in messages)
+        assert any('sudo mount --bind /source /export' in m for m in messages)
+        assert calls == []
+        return answer
+
+    monkeypatch.setattr('builtins.input', approve)
+    mgr = CommandManager()
+
+    def run_plan() -> None:
+        with mgr.step('Reconcile'):
+            mgr.submit(['findmnt', '/export'], role='read')
+            mgr.submit(['mount', '--bind', '/source', '/export'], sudo=True, role='modify')
+
+    if answer == 'n':
+        with pytest.raises(UserDeclinedError):
+            run_plan()
+        assert calls == []
+    else:
+        run_plan()
+        assert len(calls) == 2
+        assert 'RUN [1] Reconcile' in messages
+        assert 'EXIT [1]: 0' not in messages
+
+
+def test_dryrun_never_defers_local_probe_preview(monkeypatch: MonkeyPatch) -> None:
+    messages = capture_logs(monkeypatch, 'aivm.commands.log')
+
+    def unexpected_run(cmd: list[str], **kwargs: Any) -> FakeProc:
+        raise AssertionError(f'Dry run executed {cmd!r}')
+
+    patch_command_runtime(monkeypatch, unexpected_run)
+    mgr = CommandManager(dry_run=True, yes=True)
+    with mgr.step('Inspect'):
+        mgr.submit(['stat', '/export'], role='read')
+    assert 'DRYRUN: Step: Inspect' in messages
+    assert '  [1] Command (read-only)\nstat /export' in messages
+    assert not any(m.startswith(('RUN', 'EXIT')) for m in messages)
+
+
+@pytest.mark.parametrize('cmd, kwargs', [
+    (['findmnt', '/export'], {'sudo': True}),
+    (['/usr/bin/sudo', '-n', 'true'], {}),
+    (['ssh', 'vm', 'true'], {}),
+    (['rsync', '--dry-run', 'vm:/a', '/b'], {}),
+    (['sha256sum', '/large-image'], {}),
+    (['bash', '-c', 'stat /export'], {}),
+    (['env', 'OTHER=1', 'stat', '/export'], {}),
+    (['stat', '/export'], {'capture': False}),
+    (['stat', '/export'], {'user_driven': True}),
+    (['stat', '/export'], {'input_text': 'nonempty'}),
+    (['stat', Elided('/export', 'payload')], {}),
+    (['stat', 'x' * 401], {}),
+])
+def test_automatic_plan_preserves_nonroutine_read_previews(
+    monkeypatch: MonkeyPatch, cmd: list[str], kwargs: dict[str, Any],
+) -> None:
+    messages = capture_logs(monkeypatch, 'aivm.commands.log')
+    patch_command_runtime(monkeypatch, lambda *a, **kw: FakeProc(0))
+    mgr = CommandManager(yes=True)
+    with mgr.step('Inspect with visible context'):
+        mgr.submit(cmd, role='read', **kwargs)
+    assert 'Step: Inspect with visible context' in messages
+    assert any('  [1] Command (read-only)' in m for m in messages)
+    assert 'RUN [1] Inspect with visible context' in messages
+    assert 'EXIT [1]: 0' not in messages
+
+
+@pytest.mark.parametrize('kind', ['checked', 'signal', 'missing', 'permission', 'timeout', 'oserror'])
+def test_quiet_plan_probe_failure_exposes_command(
+    monkeypatch: MonkeyPatch, kind: str,
+) -> None:
+    import subprocess
+
+    messages = capture_logs(monkeypatch, 'aivm.commands.log', levels=('info', 'warning', 'error'))
+
+    def fake_run(cmd: list[str], **kwargs: Any) -> FakeProc:
+        if kind == 'checked':
+            return FakeProc(2, '', 'probe failed')
+        if kind == 'signal':
+            return FakeProc(-9)
+        if kind == 'missing':
+            raise FileNotFoundError('missing')
+        if kind == 'permission':
+            raise PermissionError('denied')
+        if kind == 'timeout':
+            raise subprocess.TimeoutExpired(cmd, 1)
+        raise OSError('launch error')
+
+    patch_command_runtime(monkeypatch, fake_run)
+    mgr = CommandManager(yes=True)
+
+    def probe() -> CommandResult:
+        with mgr.step('Inspect'):
+            return mgr.run(['stat', '/export'], role='read', check=kind == 'checked')
+
+    if kind in {'checked', 'oserror'}:
+        with pytest.raises(CommandError if kind == 'checked' else OSError):
+            probe()
+    else:
+        assert probe().code == {'signal': -9, 'missing': 127, 'permission': 126, 'timeout': 124}[kind]
+    assert any('stat /export' in m for m in messages)
+    assert not any(m.startswith('EXIT') for m in messages)
+    assert mgr.mutation_generation == 0
+
+
+def test_quiet_plan_late_privileged_probe_remains_visible(
+    monkeypatch: MonkeyPatch,
+) -> None:
+    messages = capture_logs(monkeypatch, 'aivm.commands.log')
+    patch_command_runtime(monkeypatch, lambda *a, **kw: FakeProc(0))
+    mgr = CommandManager(yes=True)
+    with mgr.step('Inspect'):
+        mgr.run(['stat', '/export'], role='read')
+        mgr.run(['stat', '/export'], role='read', sudo=True)
+    assert not any('Step: Inspect' in m for m in messages)
+    assert 'RUN [2] Inspect:\nsudo stat /export' in messages
+    assert not any(m.startswith('EXIT [') for m in messages)
+
+
+def test_quiet_plan_unchecked_nonzero_reports_observation(
+    monkeypatch: MonkeyPatch,
+) -> None:
+    messages = capture_logs(monkeypatch, 'aivm.commands.log', levels=('info', 'warning', 'error'))
+    patch_command_runtime(monkeypatch, lambda *a, **kw: FakeProc(1))
+    mgr = CommandManager(yes=True)
+    with mgr.step('Inspect mount'):
+        result = mgr.run(['findmnt', '/export'], role='read', check=False)
+    assert result.code == 1
+    assert messages == ['Check [1] returned nonzero: Inspect mount\nfindmnt /export']
+    assert mgr.mutation_generation == 0
+
+
+@pytest.mark.parametrize('debug', [False, True])
+@pytest.mark.parametrize('role', ['read', 'modify'])
+def test_plan_result_reports_nonzero_without_promising_retry(
+    monkeypatch: MonkeyPatch, debug: bool, role: CommandRole,
+) -> None:
+    levels = ('info', 'warning', 'error', 'debug') if debug else ('info', 'warning', 'error')
+    messages = capture_logs(monkeypatch, 'aivm.commands.log', levels=levels)
+    calls: list[list[str]] = []
+
+    def fake_run(cmd: list[str], **kwargs: Any) -> FakeProc:
+        calls.append(cmd)
+        return FakeProc(7)
+
+    patch_command_runtime(monkeypatch, fake_run)
+    mgr = CommandManager(yes=True)
+    with mgr.step('Inspect remote'):
+        result = mgr.run(['ssh', 'vm', 'test -d /export'], role=role,
+                         check=False, summary='Inspect remote path')
+    assert result.code == 7
+    assert len(calls) == 1
+    label = 'Check' if role == 'read' else 'Command'
+    assert f'{label} [1] returned nonzero: Inspect remote path' in messages
+    assert ('EXIT [1]: 7' in messages) == debug
+    assert not any('retry' in m.lower() for m in messages)
+
+
+def test_visible_plan_signal_reports_termination(monkeypatch: MonkeyPatch) -> None:
+    messages = capture_logs(monkeypatch, 'aivm.commands.log')
+    patch_command_runtime(monkeypatch, lambda *a, **kw: FakeProc(-9))
+    mgr = CommandManager(yes=True)
+    with mgr.step('Inspect remote'):
+        result = mgr.run(['ssh', 'vm', 'true'], role='read', check=False)
+    assert result.code == -9
+    assert 'Command terminated by signal 9:\nssh vm true' in messages
+    assert not any(m.startswith('EXIT [') for m in messages)

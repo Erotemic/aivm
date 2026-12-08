@@ -45,6 +45,10 @@ from .modes import (
 
 log = logger
 
+# Transcript colors are presentation only. Use Loguru markup in static format
+# strings and pass commands, descriptions, and payloads as format arguments.
+# Literal angle brackets in shell commands must never become color directives.
+
 # TODO: The current command role model is too coarse.
 # don't execute on this, this needs more thought. Current ideas written here.
 #
@@ -318,8 +322,10 @@ class CommandRequest:
     Attributes:
         cmd: Command tokens to execute.
         sudo: If True, execute through ``sudo`` when needed.
-        role: Optional explicit command role. When omitted, the role is
-            inferred from the surrounding intent context.
+        role: Resolved command effect. The manager fixes this at declaration
+            from an explicit role, the current intent, or the conservative
+            ``'modify'`` default. A directly constructed request with no role
+            is treated as modifying.
         ownership: Whose state a write touches.
         user_driven: True when the command hands the terminal to the user.
         check: If True, raise :class:`CommandError` on non-zero exit.
@@ -482,6 +488,10 @@ class PlannedCommand:
     # Set immediately before execution, so it means attempted rather than
     # succeeded. A raised command must never remain eligible for a later flush.
     attempted: bool = False
+    # Presentation state only. A compact RUN marker can refer back to a
+    # preview only if the actual shell command still matches it exactly.
+    previewed_raw_command: str | None = None
+    previewed_at_info: bool = False
 
 
 @dataclass
@@ -577,7 +587,6 @@ class CommandPlan:
             plan prompt and must be confirmed individually at execution.
         executed_upto: Highest command index already executed.
         closed: True once the plan lifecycle has ended.
-        rendered_preview: True once the preview has been logged.
     """
 
     title: str
@@ -588,7 +597,6 @@ class CommandPlan:
     approved_command_count: int = 0
     executed_upto: int = -1
     closed: bool = False
-    rendered_preview: bool = False
 
     def add(self, item: PlannedCommand) -> None:
         """Append one planned command to this plan."""
@@ -984,10 +992,9 @@ class CommandManager:
         self.probe_cache: dict[str, dict] = {}
         # Incremented every time a state-changing ('modify') command is
         # executed. Probe caches compare against this to decide staleness.
-        # Invariant required of callers: state-changing commands must carry
-        # role='modify' (directly or via their intent scope). Note that
-        # _effective_role classifies unlabeled sudo+check=False commands as
-        # reads, so tolerant mutations need an explicit role.
+        # The effect is independent of sudo and check=False: a tolerated
+        # failure may still have changed state. Requests resolve their role
+        # when declared, so later intent scopes cannot change this decision.
         self.mutation_generation = 0
 
     def push_intent(self, frame: IntentFrame) -> None:
@@ -1091,11 +1098,15 @@ class CommandManager:
         summary: str = '',
         detail: str = '',
     ) -> CommandRequest:
-        """Declare one managed command without previewing or executing it."""
+        """Declare one managed command without previewing or executing it.
+
+        Resolve the effect now: a request may be previewed, queued, or run
+        after its originating intent scope has ended.
+        """
         return CommandRequest(
             cmd=tuple(c if isinstance(c, Elided) else str(c) for c in cmd),
             sudo=sudo,
-            role=role,
+            role=self._resolve_role(role),
             ownership=ownership,
             user_driven=user_driven,
             check=check,
@@ -1246,7 +1257,10 @@ class CommandManager:
             # command once at INFO and leave subsequent invocations at DEBUG.
             command = tuple(argv)
             if command not in self._announced_unattended_reads:
-                log.info('Recurring unattended sudo read:\n{}', shell_join(argv))
+                log.opt(colors=True).info(
+                    '<bold>Recurring unattended sudo read:</bold>\n<cyan>{}</cyan>',
+                    shell_join(argv),
+                )
                 self._announced_unattended_reads.add(command)
         return self.run(
             argv, sudo=False, role='read', ownership='tool',
@@ -1262,23 +1276,27 @@ class CommandManager:
             raise CommandManagerInvariantError(
                 'Cannot preview a CommandRequest through a different manager.'
             )
-        local_log = log.opt(depth=_stacklevel)
+        local_log = log.opt(depth=_stacklevel, colors=True)
         if request.summary:
-            local_log.info('DRYRUN: {}', request.summary)
+            local_log.info(
+                '<yellow>DRYRUN:</yellow> <bold>{}</bold>', request.summary
+            )
         else:
-            local_log.info('DRYRUN: command would execute')
+            local_log.info('<yellow>DRYRUN:</yellow> command would execute')
         preview_cmd, omissions = self._render_preview(request)
         role_label = self._effective_role(request)
         command_label = (
             'command (read-only)' if role_label == 'read' else 'command'
         )
-        local_log.info('{}:\n{}', command_label, preview_cmd)
+        local_log.info(
+            '<bold>{}:</bold>\n<cyan>{}</cyan>', command_label, preview_cmd
+        )
         self._announce_omissions(omissions, _stacklevel=_stacklevel)
         if request.detail:
             local_log.debug('detail: {}', request.detail)
         raw_cmd = self._raw_command(request)
         if raw_cmd != preview_cmd:
-            local_log.debug('raw command:\n{}', raw_cmd)
+            local_log.debug('raw command:\n<cyan>{}</cyan>', raw_cmd)
 
     def preview_spec(
         self, spec: CommandRequest, *, _stacklevel: int = 1
@@ -1345,16 +1363,19 @@ class CommandManager:
             summary=summary,
             detail=detail,
         )
-        local_log = log.opt(depth=1)
+        local_log = log.opt(depth=1, colors=True)
         run_line, omissions = self._render_preview(spec)
         if spec.summary:
-            local_log.info('{}{}', 'DRYRUN: ' if self.dry_run else '', spec.summary)
+            local_log.info(
+                '<yellow>{}</yellow><bold>{}</bold>',
+                'DRYRUN: ' if self.dry_run else '', spec.summary,
+            )
         label = 'DRYRUN (exec skipped):' if self.dry_run else 'RUN (exec, replaces this process):'
-        local_log.info('{}\n{}', label, run_line)
+        local_log.info('<bold>{}</bold>\n<cyan>{}</cyan>', label, run_line)
         self._announce_omissions(omissions, _stacklevel=1)
         raw_line = self._raw_command(spec)
         if raw_line != run_line:
-            local_log.debug('raw command:\n{}', raw_line)
+            local_log.debug('raw command:\n<cyan>{}</cyan>', raw_line)
         if self.dry_run:
             return
         argv = [str(part) for part in spec.cmd]
@@ -1417,22 +1438,23 @@ class CommandManager:
             detail=detail,
         )
         self._reject_sudo_if_forbidden(spec.cmd, needs_sudo=False)
-        local_log = log.opt(depth=1)
+        local_log = log.opt(depth=1, colors=True)
         run_line, omissions = self._render_preview(spec)
         if spec.summary:
             local_log.info(
-                '{}{}', 'DRYRUN: ' if self.dry_run else '', spec.summary
+                '<yellow>{}</yellow><bold>{}</bold>',
+                'DRYRUN: ' if self.dry_run else '', spec.summary,
             )
         label = (
             'DRYRUN (start skipped):'
             if self.dry_run
             else 'RUN (supervised, runs beside this process):'
         )
-        local_log.info('{}\n{}', label, run_line)
+        local_log.info('<bold>{}</bold>\n<cyan>{}</cyan>', label, run_line)
         self._announce_omissions(omissions, _stacklevel=1)
         raw_line = self._raw_command(spec)
         if raw_line != run_line:
-            local_log.debug('raw command:\n{}', raw_line)
+            local_log.debug('raw command:\n<cyan>{}</cyan>', raw_line)
         if self.dry_run:
             return None
         if self._is_confirmable_write(spec):
@@ -1547,16 +1569,22 @@ class CommandManager:
             return 'read'
         return 'modify'
 
-    def _effective_role(self, spec: CommandRequest) -> CommandRole:
-        """Infer the effective role for a command specification."""
-        if spec.role is not None:
-            return self._normalize_role(spec.role)
-        if spec.sudo and not spec.check:
-            return 'read'
-        for frame in reversed(self.intent_stack):
-            if frame.role in {'read', 'modify'}:
-                return frame.role
+    def _resolve_role(self, role: CommandRole | None) -> CommandRole:
+        """Resolve a command's effect once, when the request is declared.
+
+        An explicit role wins over the nearest declared intent. Neither
+        privilege nor the caller's handling of a nonzero exit implies that
+        a command is read-only.
+        """
+        if role is not None:
+            return self._normalize_role(role)
+        if self.intent_stack:
+            return self._normalize_role(self.intent_stack[-1].role)
         return 'modify'
+
+    def _effective_role(self, spec: CommandRequest) -> CommandRole:
+        """Use the request's fixed role; unclassified requests are writes."""
+        return self._normalize_role(spec.role)
 
     def render_breadcrumb(self) -> str:
         """Render the visible intent stack as a breadcrumb string."""
@@ -1630,9 +1658,10 @@ class CommandManager:
         auth_required: bool,
         preview_cmds: Sequence[Sequence[str]] | None = None,
     ) -> None:
-        local_log = log.opt(depth=0)
+        local_log = log.opt(depth=0, colors=True)
         local_log.info(
-            'About to request sudo for {} host operations:',
+            '<yellow><bold>About to request sudo for {} host operations:'
+            '</bold></yellow>',
             'read-only' if role == 'read' else 'state-changing',
         )
         local_log.info('  {}', purpose)
@@ -1640,7 +1669,9 @@ class CommandManager:
             local_log.info('  Planned sudo commands:')
             for idx, cmd in enumerate(preview_cmds, start=1):
                 rendered = shell_join(['sudo', *(str(part) for part in cmd)])
-                local_log.info('    {}. sudo command:\n{}', idx, rendered)
+                local_log.info(
+                    '    {}. sudo command:\n<cyan>{}</cyan>', idx, rendered
+                )
         if auth_required:
             local_log.info(
                 '  Sudo authentication appears to be required before the next command can run.'
@@ -1786,8 +1817,11 @@ class CommandManager:
                 'External host file updates require confirmation, but stdin is not interactive. '
                 'Re-run with --yes.'
             )
-        local_log = log.opt(depth=0)
-        local_log.info('About to update a host file not managed by aivm:')
+        local_log = log.opt(depth=0, colors=True)
+        local_log.info(
+            '<yellow><bold>About to update a host file not managed by aivm:'
+            '</bold></yellow>'
+        )
         local_log.info('  {}', os.fspath(path))
         local_log.info('  {}', purpose)
         ans = input('Continue? [y/N]: ').strip().lower()
@@ -1856,7 +1890,10 @@ class CommandManager:
             self._reject_sudo_if_forbidden(
                 item.request.cmd, needs_sudo=item.request.sudo
             )
-        self._render_plan_preview(plan, _stacklevel=_stacklevel + 1)
+        needs_approval = self._plan_needs_approval(plan)
+        self._render_plan_preview(
+            plan, full=needs_approval, _stacklevel=_stacklevel + 1
+        )
         readonly_autoapproved_sudo = [
             item
             for item in plan.commands
@@ -1866,7 +1903,7 @@ class CommandManager:
         ]
         if (
             readonly_autoapproved_sudo
-            and not self._plan_needs_approval(plan)
+            and not needs_approval
             and not (self.yes or self.yes_sudo or self._approve_all_remaining)
         ):
             if self.sudo_authentication_required():
@@ -1874,7 +1911,7 @@ class CommandManager:
             plan.approved = True
             plan.approved_command_count = len(plan.commands)
             return
-        if not self._plan_needs_approval(plan):
+        if not needs_approval:
             plan.approved = True
             plan.approved_command_count = len(plan.commands)
             return
@@ -1905,46 +1942,98 @@ class CommandManager:
                 return
             raise UserDeclinedError('Aborted by user.')
 
+    def _routine_plan_read(self, spec: CommandRequest) -> bool:
+        """Whether an already classified read may be deferred in a plan.
+
+        Limit the new suppression to familiar local inspection executables.
+        This is a presentation guard, not a second effect classifier: a
+        write stays visible even if it uses one of these programs. Preserve
+        previews of SSH/other transports (which may enroll host keys), shell
+        scripts, unknown wrappers, privileged and interactive commands, and
+        commands with elided arguments. Long-running checksum work also
+        remains visible. Recognize the existing runtime locale-pin wrapper.
+        """
+        if (
+            self._effective_role(spec) != 'read'
+            or spec.sudo
+            or spec.user_driven
+            or not spec.capture
+            or spec.input_text not in (None, '')
+            or any(
+                isinstance(part, Elided) or len(part) > PREVIEW_ARG_MAX_LEN
+                for part in spec.cmd
+            )
+        ):
+            return False
+        argv = tuple(spec.cmd)
+        if argv[:2] == ('env', 'LC_ALL=C'):
+            argv = argv[2:]
+        return bool(argv) and os.path.basename(argv[0]) in {
+            'virsh', 'findmnt', 'mountpoint', 'stat', 'test', 'ip',
+            'getfacl', 'qemu-img', 'readlink',
+        }
+
     def _render_plan_preview(
-        self, plan: CommandPlan, *, _stacklevel: int = 1
+        self, plan: CommandPlan, *, full: bool = False, _stacklevel: int = 1
     ) -> None:
-        """Log a concise preview of the commands contained in ``plan``."""
-        if plan.rendered_preview:
+        """Render full approval/dry-run previews, or a compact automatic one."""
+        pending = [
+            (idx, item, not (full or self.dry_run)
+             and self._routine_plan_read(item.request))
+            for idx, item in enumerate(plan.commands, start=1)
+            if item.previewed_raw_command is None
+        ]
+        if not pending:
             return
         breadcrumb = self.render_breadcrumb()
-        local_log = log.opt(depth=_stacklevel)
-        local_log.info('{}Step: {}', 'DRYRUN: ' if self.dry_run else '', plan.title)
+        local_log = log.opt(depth=_stacklevel, colors=True)
+        quiet_count = sum(quiet for _, _, quiet in pending)
+        heading = (
+            local_log.debug if quiet_count == len(pending) else local_log.info
+        )
+        heading(
+            '<yellow>{}</yellow><bold>Step: {}</bold>',
+            'DRYRUN: ' if self.dry_run else '', plan.title,
+        )
         if breadcrumb:
-            local_log.info('Context: {}', breadcrumb)
+            heading('Context: {}', breadcrumb)
         if plan.why:
-            local_log.info('Why: {}', plan.why)
-        local_log.info('Planned commands: {}', len(plan.commands))
-        for idx, item in enumerate(plan.commands, start=1):
-            summary = item.request.summary or shell_join(item.request.cmd)
+            heading('Why: {}', plan.why)
+        if 0 < quiet_count < len(pending):
+            local_log.info('  {} routine read-only command(s) at -vv', quiet_count)
+        for idx, item, quiet in pending:
+            summary = item.request.summary or 'Command'
             role = self._effective_role(item.request)
             preview_cmd, omissions = self._render_preview(item.request)
-            local_log.info('  {}. {}', idx, summary)
-            command_label = (
-                'command (read-only)' if role == 'read' else 'command'
+            role_note = ' (read-only)' if role == 'read' else ''
+            emit = local_log.debug if quiet else local_log.info
+            emit(
+                '  <bold>[{}]</bold> {}{}\n<cyan>{}</cyan>',
+                idx, summary, role_note, preview_cmd,
             )
-            local_log.info('     {}:\n{}', command_label, preview_cmd)
-            self._announce_omissions(omissions, _stacklevel=_stacklevel)
+            self._announce_omissions(
+                omissions, quiet=quiet, _stacklevel=_stacklevel
+            )
             if item.request.detail:
                 local_log.debug('     detail: {}', item.request.detail)
             raw_cmd = self._raw_command(item.request)
             if raw_cmd != preview_cmd:
-                local_log.debug('     raw command:\n{}', raw_cmd)
+                local_log.debug('     raw command:\n<cyan>{}</cyan>', raw_cmd)
             local_log.trace('     role={} capture={}', role, item.request.capture)
-        plan.rendered_preview = True
+            item.previewed_raw_command = raw_cmd
+            item.previewed_at_info = not quiet
 
     def _render_plan_full_commands(
         self, plan: CommandPlan, *, _stacklevel: int = 1
     ) -> None:
         """Log the full raw command lines for every item in ``plan``."""
-        local_log = log.opt(depth=_stacklevel)
-        local_log.info('Full commands for step: {}', plan.title)
+        local_log = log.opt(depth=_stacklevel, colors=True)
+        local_log.info('<bold>Full commands for step: {}</bold>', plan.title)
         for idx, item in enumerate(plan.commands, start=1):
-            local_log.info('  {}. full command:\n{}', idx, self._raw_command(item.request))
+            local_log.info(
+                '  {}. full command:\n<cyan>{}</cyan>',
+                idx, self._raw_command(item.request),
+            )
 
     def _confirm_loose_command(
         self, spec: CommandRequest, *, _stacklevel: int = 1
@@ -1994,16 +2083,17 @@ class CommandManager:
         preview_cmds: Sequence[Sequence[str]] | None = None,
     ) -> None:
         """Prompt for a state-changing hypervisor command that needs no sudo."""
-        local_log = log.opt(depth=0)
+        local_log = log.opt(depth=0, colors=True)
         local_log.info(
-            'About to run state-changing operations (no sudo needed):'
+            '<yellow><bold>About to run state-changing operations (no sudo needed):'
+            '</bold></yellow>'
         )
         local_log.info('  {}', purpose)
         if preview_cmds:
             local_log.info('  Planned commands:')
             for idx, cmd in enumerate(preview_cmds, start=1):
                 local_log.info(
-                    '    {}. command:\n{}',
+                    '    {}. command:\n<cyan>{}</cyan>',
                     idx,
                     shell_join([str(p) for p in cmd]),
                 )
@@ -2067,9 +2157,8 @@ class CommandManager:
             item.attempted = True
             try:
                 res = self._execute_one(
-                    item.request,
-                    ordinal=(idx + 1, len(plan.commands)),
-                    within_plan=True,
+                    item,
+                    plan_position=(plan.title, idx + 1),
                     _stacklevel=_stacklevel + 1,
                 )
             except BaseException as ex:
@@ -2110,7 +2199,7 @@ class CommandManager:
             item.attempted = True
             try:
                 res = self._execute_one(
-                    item.request, within_plan=False, _stacklevel=_stacklevel + 1
+                    item, _stacklevel=_stacklevel + 1
                 )
             except BaseException as ex:
                 item.execution._set_failure(ex)
@@ -2196,7 +2285,7 @@ class CommandManager:
         unprivileged read is held for ``--verbose 2``, so its omission notice
         is too, or the log shows a complaint about a line that is not there.
         """
-        local_log = log.opt(depth=_stacklevel + 1)
+        local_log = log.opt(depth=_stacklevel + 1, colors=True)
         for description in omissions:
             if quiet:
                 emit = local_log.debug
@@ -2207,28 +2296,28 @@ class CommandManager:
                     else local_log.info
                 )
             emit(
-                '  ^^ OMITTED FROM THE COMMAND ABOVE: {}. Re-run with -vv to '
-                'log the literal command.',
+                '  <yellow>^^ OMITTED FROM THE COMMAND ABOVE:</yellow> {}. '
+                'Re-run with -vv to log the literal command.',
                 description,
             )
 
     def _execute_one(
         self,
-        spec: CommandRequest,
+        item: PlannedCommand,
         *,
-        ordinal: tuple[int, int] | None = None,
-        within_plan: bool = False,
+        plan_position: tuple[str, int] | None = None,
         _stacklevel: int = 1,
     ) -> CommandResult:
-        """Execute one command specification and normalize its result."""
-        local_log = log.opt(depth=_stacklevel)
+        """Execute one queued command and normalize its result."""
+        spec = item.request
+        local_log = log.opt(depth=_stacklevel, colors=True)
         self._reject_sudo_if_forbidden(spec.cmd, needs_sudo=spec.sudo)
         role = self._effective_role(spec)
         if role == 'modify':
             # Bump before running so probe caches are invalidated even if
             # the mutation fails partway through.
             self.mutation_generation += 1
-        if not within_plan and (spec.sudo or self._is_confirmable_write(spec)):
+        if plan_position is None and (spec.sudo or self._is_confirmable_write(spec)):
             self._confirm_loose_command(spec, _stacklevel=_stacklevel + 1)
         # Whether privilege is actually spent, not merely offered: under
         # privilege_mode='as-needed' a caller passes sudo=True speculatively,
@@ -2261,17 +2350,38 @@ class CommandManager:
         # *and* no sudo was applied. An unclassified command defaults to
         # 'modify' and stays loud, so an unaudited path is heard, not skipped.
         quiet = role == 'read' and not escalated
+        if plan_position is not None:
+            # Keep each visible plan item's execution visible as
+            # well. Late additions get the same conservative visibility
+            # policy, even when they had no preview at all.
+            quiet = (
+                quiet and not item.previewed_at_info
+                and self._routine_plan_read(spec)
+            )
         emit = local_log.debug if quiet else local_log.info
-        if within_plan and ordinal is not None:
-            current, total = ordinal
-            emit('RUN [{}/{}]:\n{}', current, total, run_line)
+        if plan_position is not None:
+            title, ordinal = plan_position
+            run_label = f'RUN [{ordinal}] {title}'
         else:
-            emit('RUN:\n{}', run_line)
+            run_label = 'RUN'
+
+        # Only suppress an actual duplicate. Late additions and a changed
+        # command (including its sudo prefix) get a full execution line.
+        # Keep the complete RUN record at DEBUG, even for previewed commands.
+        already_shown = (
+            not quiet and item.previewed_at_info
+            and raw_line == item.previewed_raw_command
+        )
+        if already_shown:
+            local_log.info('<bold>{}</bold>', run_label)
+            local_log.debug('<bold>{}:</bold>\n<cyan>{}</cyan>', run_label, run_line)
+        else:
+            emit('<bold>{}:</bold>\n<cyan>{}</cyan>', run_label, run_line)
         self._announce_omissions(
-            omissions, quiet=quiet, _stacklevel=_stacklevel
+            omissions, quiet=quiet or already_shown, _stacklevel=_stacklevel
         )
         if raw_line != run_line:
-            local_log.debug('  raw command:\n{}', raw_line)
+            local_log.debug('  raw command:\n<cyan>{}</cyan>', raw_line)
 
         try:
             proc = subprocess.run(
@@ -2290,7 +2400,7 @@ class CommandManager:
         except FileNotFoundError as ex:
             missing = ex.filename or (cmd[0] if cmd else '<empty command>')
             res = CommandResult(127, '', f'command not found: {missing}')
-            local_log.warning('Command executable not found:\n{}', run_line)
+            local_log.warning('Command executable not found:\n<cyan>{}</cyan>', run_line)
             if spec.check:
                 raise CommandError(cmd, res) from ex
             return res
@@ -2298,7 +2408,7 @@ class CommandManager:
             denied = ex.filename or (cmd[0] if cmd else '<empty command>')
             res = CommandResult(126, '', f'command is not executable: {denied}')
             local_log.warning(
-                'Command executable is not permitted:\n{}', run_line
+                'Command executable is not permitted:\n<cyan>{}</cyan>', run_line
             )
             if spec.check:
                 raise CommandError(cmd, res) from ex
@@ -2314,13 +2424,21 @@ class CommandManager:
                 124, stdout, (stderr + '\ncommand timed out').strip()
             )
             local_log.warning(
-                'Command timed out after {}s:\n{}',
+                'Command timed out after {}s:\n<cyan>{}</cyan>',
                 spec.timeout,
                 run_line,
             )
             if spec.check:
                 raise CommandError(cmd, res) from ex
             return res
+        except OSError as ex:
+            # Unexpected launch errors retain their original exception type.
+            local_log.warning(
+                'Command could not execute: {}:\n<cyan>{}</cyan>', ex, run_line
+            )
+            if quiet:
+                self._announce_omissions(omissions, _stacklevel=_stacklevel)
+            raise
 
         local_log.trace(
             'Command result code={} stdout_len={} stderr_len={}',
@@ -2328,13 +2446,47 @@ class CommandManager:
             len(res.stdout),
             len(res.stderr),
         )
+        if plan_position is not None:
+            # Keep exact process statuses available without adding an EXIT
+            # line to every successful operation at normal verbosity.
+            if res.code == 0:
+                local_log.debug('<green>EXIT [{}]: {}</green>', ordinal, res.code)
+            else:
+                local_log.debug('<yellow>EXIT [{}]: {}</yellow>', ordinal, res.code)
         if spec.check and res.code != 0:
             local_log.error(
-                'Command failed code={}:\n{}\nstderr={}\nstdout={}',
+                'Command failed code={}:\n<cyan>{}</cyan>\nstderr={}\nstdout={}',
                 res.code,
                 run_line,
                 res.stderr.strip(),
                 res.stdout.strip(),
             )
+            if quiet:
+                self._announce_omissions(omissions, _stacklevel=_stacklevel)
             raise CommandError(cmd, res)
+        if res.code < 0 and (quiet or plan_position is not None):
+            # A signal is not an ordinary no-match exit, even for a probe
+            # whose caller deliberately tolerates nonzero statuses.
+            local_log.warning(
+                'Command terminated by signal {}:\n<cyan>{}</cyan>',
+                -res.code, run_line,
+            )
+            if quiet:
+                self._announce_omissions(omissions, _stacklevel=_stacklevel)
+        elif plan_position is not None and res.code != 0:
+            # An unchecked result may be expected (e.g. no mount match).
+            # Only the caller knows whether repair, retry or stopping is
+            # appropriate. Do not invent a retry or report a fatal error.
+            label = 'Check' if role == 'read' else 'Command'
+            summary = spec.summary or title
+            if quiet:
+                local_log.info(
+                    '<yellow>{} [{}] returned nonzero: {}</yellow>\n<cyan>{}</cyan>',
+                    label, ordinal, summary, run_line,
+                )
+            else:
+                local_log.info(
+                    '<yellow>{} [{}] returned nonzero: {}</yellow>',
+                    label, ordinal, summary,
+                )
         return res

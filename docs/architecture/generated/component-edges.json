@@ -465,6 +465,12 @@
           "path": "aivm/attachments/guest.py"
         },
         {
+          "imported": "aivm.fs_identity",
+          "importer": "aivm.attachments.health",
+          "occurrences": 1,
+          "path": "aivm/attachments/health.py"
+        },
+        {
           "imported": "aivm.vm.paths",
           "importer": "aivm.attachments.persistent",
           "occurrences": 1,
@@ -599,6 +605,12 @@
           "path": "aivm/attachments/session.py"
         },
         {
+          "imported": "aivm.scoped_store",
+          "importer": "aivm.attachments.session",
+          "occurrences": 1,
+          "path": "aivm/attachments/session.py"
+        },
+        {
           "imported": "aivm.services",
           "importer": "aivm.attachments.session",
           "occurrences": 2,
@@ -624,6 +636,12 @@
       "classification": "accepted",
       "from": "attachments",
       "imports": [
+        {
+          "imported": "aivm.config_store",
+          "importer": "aivm.attachments.health",
+          "occurrences": 1,
+          "path": "aivm/attachments/health.py"
+        },
         {
           "imported": "aivm.config_store",
           "importer": "aivm.attachments.ownership",
@@ -809,6 +827,12 @@
           "importer": "aivm.cli.config.paths",
           "occurrences": 1,
           "path": "aivm/cli/config/paths.py"
+        },
+        {
+          "imported": "aivm.attachments.health",
+          "importer": "aivm.cli.main",
+          "occurrences": 1,
+          "path": "aivm/cli/main.py"
         },
         {
           "imported": "aivm.attachments.ownership",
@@ -2353,6 +2377,12 @@
           "importer": "aivm.legacy.pre_0_6_0.selection",
           "occurrences": 1,
           "path": "aivm/legacy/pre_0_6_0/selection.py"
+        },
+        {
+          "imported": "aivm.user_paths",
+          "importer": "aivm.legacy.pre_0_6_0.selection",
+          "occurrences": 1,
+          "path": "aivm/legacy/pre_0_6_0/selection.py"
         }
       ],
       "note": "",
@@ -2827,6 +2857,12 @@
           "importer": "aivm.credentials.guest",
           "occurrences": 2,
           "path": "aivm/credentials/guest.py"
+        },
+        {
+          "imported": "aivm.errors",
+          "importer": "aivm.credentials.guest_config",
+          "occurrences": 1,
+          "path": "aivm/credentials/guest_config.py"
         },
         {
           "imported": "aivm.errors",
@@ -4116,6 +4152,12 @@
       "classification": "accepted",
       "from": "orchestration",
       "imports": [
+        {
+          "imported": "aivm.attachments.health",
+          "importer": "aivm.status",
+          "occurrences": 1,
+          "path": "aivm/status.py"
+        },
         {
           "imported": "aivm.attachments.ownership",
           "importer": "aivm.status",

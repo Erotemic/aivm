@@ -9,8 +9,9 @@ without copying the creator's private SSH key and without requiring the creator
 to run an interactive command in the guest. It is intentionally narrower than
 a general remote administration account.
 
-Automatic invocation from `aivm config init` is a separate follow-on stage.
-The explicit repair and enrollment command is:
+`aivm config init --vm NAME` now joins an existing managed machine,
+creates the caller's profile and personal SSH key, and attempts enrollment.
+The explicit owner reconciliation command remains:
 
 ```bash
 aivm vm access reconcile --vm <vm-name>
@@ -33,7 +34,7 @@ Each newly created machine-store VM receives one stable bootstrap keypair under
 the protected machine bootstrap directory:
 
 ```text
-/var/lib/aivm/bootstrap/<vm-storage-id>/
+/var/lib/aivm/machine/bootstrap/<vm-storage-id>/
     id_ed25519
     id_ed25519.pub
     known_hosts
@@ -164,21 +165,49 @@ bootstrap key or grant host sudo. If the admin has not prepared the guest, SSH
 verification fails and the stored state is retained for retry. Neither
 operation can re-enable a disabled/removed identity.
 
-This is explicitly a two-person flow. A future privileged host broker may
-remove the need for an administrator to invoke a sudo SSH command for every
-new user, but it must not expose the machine bootstrap key to unprivileged
-accounts or borrow their personal private credentials.
+That is the supported **two-person fallback**, not the only enrollment flow.
+An administrator can now provision the user before their first login without
+borrowing the user's existing SSH key or granting them host sudo:
+
+```bash
+aivm host permissions grant benjamin.fenelon --admin_override
+aivm vm access onboard benjamin.fenelon --vm aivm-2404-aiq-gpu2 --admin_override --yes
+```
+
+The onboarding command installs a root-owned helper, generates a private SSH
+identity and profile under the target UID, prepares the guest using the
+restricted bootstrap, and verifies the new guest login by running under the
+target UID. It reports `active` only after this SSH verification. If the
+bootstrap credential has drifted and the administrator already has active
+guest SSH/sudo, `--repair_bootstrap` is an explicit opt-in repair and retry.
+It is not ordinary first-run behavior. `onboard` does not install an AIVM
+executable for the target host user or silently grant host-group permissions.
+The two workflows share the same guest enrollment restrictions.
+
+A future restricted-host operations broker is a **different, unapproved**
+proposal: it would allow untrusted/non-libvirt host users to request scoped
+operations without broader libvirt power. That proposal is not required for
+this trusted-host administrator onboarding.
 
 ## Compatibility boundary
 
-VMs created through the machine-store path after this stage contain the guest
-helper and bootstrap account. Existing VMs do not. Their bootstrap installation
-belongs to the explicit existing-installation migration stage; reconciliation
-fails with an actionable diagnostic instead of attempting an unsafe implicit
-repair.
+VMs created through the managed machine-store path install the restricted guest
+helper and bootstrap account. Older VMs can lack that account or can drift away
+from the recorded bootstrap key. Ordinary reconciliation does **not** silently
+repair this privileged control channel. The administrator's opt-in
+`access onboard --repair_bootstrap` path can reinstall the bootstrap account
+and authorized key through a currently active guest administrator identity,
+then retry enrollment. It requires that administrator's own working guest
+SSH and sudo; it does not use another user's private key. Where no such access
+exists, an explicit VM migration/recovery procedure is still required.
 
-## Next stage
+## Current `config init` join
 
-`aivm config init` will detect an exact hostname-derived managed machine,
-initialize the caller's profile and personal key, invoke this reconciliation
-path, and select the VM without modifying machine hardware or network state.
+`aivm config init` recognizes an existing managed machine (by explicit
+`--vm`, canonical hostname-derived name, or the only machine-store VM),
+initializes the caller's profile and SSH key, and invokes current-user
+enrollment without modifying machine hardware or network state. If guest
+bootstrap requires administrator authority the identity remains pending,
+and `access prepare` plus `access verify` complete it. For current command
+syntax and lifecycle guarantees, see
+[the operational lifecycle reference](../reference/operational-lifecycle.md).

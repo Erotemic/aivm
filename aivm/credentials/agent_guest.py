@@ -21,6 +21,9 @@ from .agent_schema import (
 )
 from .guest_config import (
     ensure_guest_managed_includes,
+    guest_file_check_script,
+    guest_managed_includes_check_script,
+    inspect_guest_checks,
     install_guest_file_if_changed,
     run_guest,
     submit_guest,
@@ -119,13 +122,8 @@ def render_git_config(credentials: list[AgentCredentialEntry]) -> str:
     return '\n'.join(lines).rstrip() + '\n'
 
 
-def _remove_stale_public_selectors(
-    cfg: AgentVMConfig,
-    ip: str,
-    *,
-    keep_ids: tuple[str, ...],
-    manager: CommandManager,
-) -> None:
+def _public_selector_scripts(keep_ids: tuple[str, ...]) -> tuple[str, str]:
+    """Build the read-only selector-set check and its separate repair."""
     root_q = shlex.quote(_GUEST_ROOT)
     if keep_ids:
         cases = '|'.join(shlex.quote(item) for item in keep_ids)
@@ -146,6 +144,27 @@ def _remove_stale_public_selectors(
         f'{check_decision}; '
         'done'
     )
+    cleanup_script = (
+        'set -eu; '
+        f'root="$HOME"/{root_q}; '
+        '[ -d "$root" ] || exit 0; '
+        'for child in "$root"/*; do '
+        '[ -d "$child" ] || continue; '
+        'name=${child##*/}; '
+        f'{cleanup_decision}; '
+        'done'
+    )
+    return check_script, cleanup_script
+
+
+def _remove_stale_public_selectors(
+    cfg: AgentVMConfig,
+    ip: str,
+    *,
+    keep_ids: tuple[str, ...],
+    manager: CommandManager,
+) -> None:
+    check_script, cleanup_script = _public_selector_scripts(keep_ids)
     clean = run_guest(
         cfg,
         ip,
@@ -157,16 +176,6 @@ def _remove_stale_public_selectors(
     )
     if clean.code == 0:
         return
-    cleanup_script = (
-        'set -eu; '
-        f'root="$HOME"/{root_q}; '
-        '[ -d "$root" ] || exit 0; '
-        'for child in "$root"/*; do '
-        '[ -d "$child" ] || continue; '
-        'name=${child##*/}; '
-        f'{cleanup_decision}; '
-        'done'
-    )
     submit_guest(
         cfg,
         ip,
@@ -191,6 +200,33 @@ def reconcile_guest_agent_credentials(
         for entry in credentials
         if entry.state == AGENT_CREDENTIAL_STATE_ACTIVE
     )
+    files: list[tuple[str, str, str]] = []
+    for entry in active:
+        try:
+            public_text = public_keys[entry.id]
+        except KeyError as ex:
+            raise AIVMError(
+                f'Missing validated public key for ssh-agent credential {entry.id}.'
+            ) from ex
+        files.append((
+            guest_public_key_relpath(entry.id),
+            public_text.rstrip() + '\n',
+            f'ssh-agent public selector {entry.id}',
+        ))
+    files.extend([
+        (_SSH_MANAGED, render_ssh_config(list(active)), 'ssh-agent SSH routing config'),
+        (_GIT_MANAGED, render_git_config(list(active)), 'ssh-agent Git routing config'),
+    ])
+    keep_ids = tuple(entry.id for entry in active)
+    # OpenSSH applies IdentityFile permission checks even to public selectors.
+    # Preserve the private mode on all derived files.
+    mode = '600'
+    checks = (
+        guest_managed_includes_check_script(git_include=_GIT_INCLUDE),
+        *(guest_file_check_script(relpath=path, text=text, mode=mode)
+          for path, text, _label in files),
+        _public_selector_scripts(keep_ids)[0],
+    )
     with manager.step(
         'Reconcile guest ssh-agent credential routing',
         why=(
@@ -199,53 +235,32 @@ def reconcile_guest_agent_credentials(
         ),
         approval_scope=f'agent-credential-routing:{cfg.vm.name}',
     ):
+        ready = inspect_guest_checks(cfg, ip, checks=checks, manager=manager)
+        if ready is not None and all(ready):
+            return
+        # Only the all-healthy path is new. On drift (or an oversized batch),
+        # recheck in the original repair order: an earlier repair can affect
+        # a later observation, and each write must still be approved normally.
         ensure_guest_managed_includes(
             cfg,
             ip,
             git_include=_GIT_INCLUDE,
             manager=manager,
         )
-        for entry in active:
-            try:
-                public_text = public_keys[entry.id]
-            except KeyError as ex:
-                raise AIVMError(
-                    f'Missing validated public key for ssh-agent credential {entry.id}.'
-                ) from ex
+        for path, text, label in files:
             install_guest_file_if_changed(
                 cfg,
                 ip,
-                relpath=guest_public_key_relpath(entry.id),
-                text=public_text.rstrip() + '\n',
-                # OpenSSH applies IdentityFile permission checks even when
-                # the selector contains only a public key.  Keep it private-mode
-                # so IdentitiesOnly can use it to select the forwarded identity.
-                mode='600',
+                relpath=path,
+                text=text,
+                mode=mode,
                 manager=manager,
-                label=f'ssh-agent public selector {entry.id}',
+                label=label,
             )
-        install_guest_file_if_changed(
-            cfg,
-            ip,
-            relpath=_SSH_MANAGED,
-            text=render_ssh_config(list(active)),
-            mode='600',
-            manager=manager,
-            label='ssh-agent SSH routing config',
-        )
-        install_guest_file_if_changed(
-            cfg,
-            ip,
-            relpath=_GIT_MANAGED,
-            text=render_git_config(list(active)),
-            mode='600',
-            manager=manager,
-            label='ssh-agent Git routing config',
-        )
         _remove_stale_public_selectors(
             cfg,
             ip,
-            keep_ids=tuple(entry.id for entry in active),
+            keep_ids=keep_ids,
             manager=manager,
         )
 

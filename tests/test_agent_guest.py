@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+import os
+import shutil
+import subprocess
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
+from aivm.commands import CommandManager, CommandResult
 from aivm.config import AgentVMConfig
 from aivm.config_store import AgentCredentialEntry
 from aivm.credentials import agent_guest, guest_config
@@ -19,7 +24,7 @@ from aivm.credentials.agent_guest import (
 )
 from aivm.credentials.agent_schema import agent_credential_id
 from aivm.credentials.guest_config import guest_ssh_command
-from aivm.errors import AIVMError
+from aivm.errors import AIVMError, UserDeclinedError
 from tests.helpers import FakeCommandManager
 
 
@@ -94,6 +99,7 @@ def test_guest_selector_is_private_mode_for_openssh(monkeypatch) -> None:
     entry = _entry()
     installed: list[tuple[str, str]] = []
 
+    monkeypatch.setattr(agent_guest, 'inspect_guest_checks', lambda *a, **k: (False,))
     monkeypatch.setattr(agent_guest, 'ensure_guest_managed_includes', lambda *a, **k: None)
     monkeypatch.setattr(agent_guest, '_remove_stale_public_selectors', lambda *a, **k: None)
 
@@ -155,6 +161,220 @@ def test_guest_file_reconciliation_checks_mode_as_well_as_content(monkeypatch) -
     assert '= 600' in str(observed['check_script'])
     assert observed['install_mode'] == '600'
 
+
+
+@pytest.fixture
+def guest_routing_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """Exercise actual remote scripts in an isolated local guest home."""
+    for tool in ('sh', 'git', 'sha256sum', 'stat'):
+        if shutil.which(tool) is None:
+            pytest.skip(f'guest routing script test requires {tool}')
+    home = tmp_path / 'guest home'
+    home.mkdir()
+    cfg = AgentVMConfig()
+    cfg.vm.name = 'aivm-2404'
+    cfg.vm.user = 'agent'
+    cfg.paths.ssh_identity_file = str(tmp_path / 'vm-login-key')
+    # No real network, host Git config, or host home is involved. Use the
+    # real command manager, but replace SSH with the remote shell locally.
+    env = {key: value for key, value in os.environ.items()
+           if not key.startswith('GIT_')}
+    env.update(HOME=str(home), GIT_CONFIG_GLOBAL=str(home / '.gitconfig'),
+               GIT_CONFIG_NOSYSTEM='1', TMPDIR=str(tmp_path))
+    real_run = subprocess.run
+    commands: list[list[str]] = []
+    results: list[str] = []
+
+    def fake_ssh(cmd, **kwargs):
+        assert cmd[0] == 'ssh', cmd
+        assert '-A' not in cmd
+        assert not any(str(part).startswith('ForwardAgent=') for part in cmd)
+        commands.append(list(cmd))
+        kwargs['env'] = env
+        result = real_run(['sh', '-c', str(cmd[-1])], **kwargs)
+        results.append(result.stdout or '')
+        return result
+
+    monkeypatch.setattr('aivm.commands.subprocess.run', fake_ssh)
+    return cfg, home, commands, results
+
+
+def _populate_routing_home(
+    home: Path, entries: tuple[AgentCredentialEntry, ...],
+) -> dict[str, str]:
+    public_keys = {entry.id: 'ssh-ed25519 AAAATEST agent-test' for entry in entries}
+    files = {
+        '.ssh/config': 'Include ~/.ssh/aivm.d/*.conf\n',
+        '.gitconfig': '[include]\n    path = ~/.config/aivm/gitconfig-agent-credentials\n',
+        '.ssh/aivm.d/agent-credentials.conf': render_ssh_config(list(entries)),
+        '.config/aivm/gitconfig-agent-credentials': render_git_config(list(entries)),
+    }
+    for entry in entries:
+        files[agent_guest.guest_public_key_relpath(entry.id)] = public_keys[entry.id] + '\n'
+    for name, text in files.items():
+        path = home / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        path.chmod(0o600)
+    return public_keys
+
+
+@pytest.mark.parametrize('count', [1, 2, 4])
+def test_healthy_credential_routing_is_one_ssh(guest_routing_home, count: int) -> None:
+    cfg, home, calls, replies = guest_routing_home
+    first = _entry()
+    entries = tuple(
+        replace(first, repository=f'repo-{index}', id=agent_credential_id(
+            first.vm_name, f'github.com/erotemic/repo-{index}', first.principal_id,
+        )) for index in range(count)
+    )
+    public_keys = _populate_routing_home(home, entries)
+    manager = CommandManager(yes=True)
+    before = {path: (path.read_bytes(), path.stat().st_mtime_ns, path.stat().st_mode)
+              for path in home.rglob('*') if path.is_file()}
+    reconcile_guest_agent_credentials(
+        cfg, '10.77.0.195', credentials=entries, public_keys=public_keys,
+        manager=manager,
+    )
+    assert len(calls) == 1
+    assert replies == ['AIVM-GUEST-CHECKS-V1:' + ' ok' * (count + 4) + '\n']
+    assert manager.mutation_generation == 0
+    assert {path: (path.read_bytes(), path.stat().st_mtime_ns, path.stat().st_mode)
+            for path in home.rglob('*') if path.is_file()} == before
+
+
+@pytest.mark.parametrize('drift, failing_index', [
+    ('ssh-include', 0), ('git-include', 0), ('selector-mode', 1),
+    ('selector-content', 1), ('ssh-config', 2), ('git-config', 3),
+    ('stale-selector', 4),
+])
+def test_batched_drift_uses_existing_repair_path(
+    guest_routing_home, drift: str, failing_index: int,
+) -> None:
+    cfg, home, calls, replies = guest_routing_home
+    entry = _entry()
+    public_keys = _populate_routing_home(home, (entry,))
+    selector = home / agent_guest.guest_public_key_relpath(entry.id)
+    stale = selector.parent.parent / 'stale-entry'
+    if drift == 'ssh-include':
+        # Git include is already present. A subshell in an if-condition can
+        # accidentally ignore set -e and report the combined check healthy.
+        (home / '.ssh/config').write_text('Host other\n    User git\n')
+    elif drift == 'git-include':
+        (home / '.gitconfig').write_text('[user]\n    name = Test\n')
+    elif drift == 'selector-mode':
+        selector.chmod(0o644)
+    elif drift == 'selector-content':
+        selector.write_text('wrong key\n')
+    elif drift == 'ssh-config':
+        (home / agent_guest._SSH_MANAGED).write_text('wrong config\n')
+    elif drift == 'git-config':
+        (home / agent_guest._GIT_MANAGED).write_text('# drifted but valid config\n')
+    elif drift == 'stale-selector':
+        stale.mkdir()
+    manager = CommandManager(yes=True)
+    reconcile_guest_agent_credentials(
+        cfg, '10.77.0.195', credentials=(entry,), public_keys=public_keys,
+        manager=manager,
+    )
+    expected = ['ok'] * 5
+    expected[failing_index] = 'drift'
+    assert replies[0] == 'AIVM-GUEST-CHECKS-V1: ' + ' '.join(expected) + '\n'
+    assert manager.mutation_generation == 1
+    # The original repair path reads every item in order and repairs only
+    # the one that actually drifted. The next healthy pass batches again.
+    assert len(calls) == 7
+    assert selector.read_text() == public_keys[entry.id] + '\n'
+    assert selector.stat().st_mode & 0o777 == 0o600
+    assert not stale.exists()
+    if drift == 'ssh-include':
+        assert 'Host other' in (home / '.ssh/config').read_text()
+    if drift == 'git-include':
+        assert 'name = Test' in (home / '.gitconfig').read_text()
+    calls.clear()
+    replies.clear()
+    reconcile_guest_agent_credentials(
+        cfg, '10.77.0.195', credentials=(entry,), public_keys=public_keys,
+        manager=manager,
+    )
+    assert len(calls) == 1
+    assert replies == ['AIVM-GUEST-CHECKS-V1:' + ' ok' * 5 + '\n']
+    assert manager.mutation_generation == 1
+
+
+def test_batched_drift_does_not_bypass_repair_approval(
+    guest_routing_home, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cfg, home, calls, _replies = guest_routing_home
+    entry = _entry()
+    public_keys = _populate_routing_home(home, (entry,))
+    selector = home / agent_guest.guest_public_key_relpath(entry.id)
+    selector.chmod(0o644)
+    monkeypatch.setattr('aivm.commands.os.geteuid', lambda: 1000)
+    monkeypatch.setattr('sys.stdin.isatty', lambda: True)
+    prompts: list[str] = []
+
+    def decline(prompt: str) -> str:
+        prompts.append(prompt)
+        return 'n'
+
+    monkeypatch.setattr('builtins.input', decline)
+    manager = CommandManager()
+    with pytest.raises(UserDeclinedError):
+        reconcile_guest_agent_credentials(
+            cfg, '10.77.0.195', credentials=(entry,), public_keys=public_keys,
+            manager=manager,
+        )
+    assert len(prompts) == 1
+    assert selector.stat().st_mode & 0o777 == 0o644
+    assert manager.mutation_generation == 0
+    assert not any('mv "$tmp" "$target"' in cmd[-1] for cmd in calls)
+
+
+@pytest.mark.parametrize('result', [
+    CommandResult(255, 'AIVM-GUEST-CHECKS-V1:' + ' ok' * 5 + '\n', 'transport error'),
+    CommandResult(0, '', ''),
+    CommandResult(0, 'AIVM-GUEST-CHECKS-V1: ok drift\n', ''),
+    CommandResult(0, 'AIVM-GUEST-CHECKS-V1: ok ok bogus ok ok\n', ''),
+    CommandResult(0, ('AIVM-GUEST-CHECKS-V1:' + ' ok' * 5 + '\n') * 2, ''),
+])
+def test_bad_inspection_result_never_repairs(monkeypatch, result: CommandResult) -> None:
+    calls: list[str] = []
+
+    def fake_run_guest(*args, **kwargs):
+        assert kwargs['role'] == 'read'
+        calls.append(kwargs['script'])
+        return result
+
+    def no_repair(*args, **kwargs):
+        pytest.fail('incomplete inspection must not enter repair path')
+
+    monkeypatch.setattr(guest_config, 'run_guest', fake_run_guest)
+    monkeypatch.setattr(agent_guest, 'ensure_guest_managed_includes', no_repair)
+    monkeypatch.setattr(agent_guest, 'install_guest_file_if_changed', no_repair)
+    monkeypatch.setattr(agent_guest, '_remove_stale_public_selectors', no_repair)
+    entry = _entry()
+    with pytest.raises(AIVMError, match='inspection'):
+        reconcile_guest_agent_credentials(
+            AgentVMConfig(), '10.77.0.195', credentials=(entry,),
+            public_keys={entry.id: 'ssh-ed25519 AAAATEST agent-test'},
+            manager=CommandManager(),
+        )
+    assert len(calls) == 1
+
+
+def test_oversized_inspection_retains_serial_path(guest_routing_home, monkeypatch) -> None:
+    cfg, home, calls, _replies = guest_routing_home
+    entry = _entry()
+    public_keys = _populate_routing_home(home, (entry,))
+    monkeypatch.setattr(guest_config, '_MAX_BATCH_BYTES', 1)
+    manager = CommandManager(yes=True)
+    reconcile_guest_agent_credentials(
+        cfg, '10.77.0.195', credentials=(entry,), public_keys=public_keys,
+        manager=manager,
+    )
+    assert len(calls) == 5
+    assert manager.mutation_generation == 0
 
 def test_repository_preflight_exercises_managed_git_route(monkeypatch, tmp_path: Path) -> None:
     cfg = AgentVMConfig()

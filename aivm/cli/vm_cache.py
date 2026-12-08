@@ -165,6 +165,7 @@ class VMFlushCachesCLI(_BaseCommand):
             res = mgr.run(
                 cmd,
                 sudo=False,
+                role='modify',
                 check=False,
                 capture=True,
                 timeout=int(args.timeout or 60),

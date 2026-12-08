@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Callable
 
+import pytest
 from pytest import MonkeyPatch
 
 from aivm.cli.vm_attach import VMDetachCLI
@@ -195,8 +196,9 @@ def test_vm_detach_shared_root_unbinds_guest_and_host(
     assert len(host_detaches) == 1
 
 
+@pytest.mark.parametrize('unrelated_state', [None, 'active', 'detaching'])
 def test_vm_detach_persistent_prunes_host_and_guest_before_record_removal(
-    monkeypatch: MonkeyPatch, tmp_path: Path
+    monkeypatch: MonkeyPatch, tmp_path: Path, unrelated_state: str | None,
 ) -> None:
     from aivm.config_store import save_store
 
@@ -215,7 +217,23 @@ def test_vm_detach_persistent_prunes_host_and_guest_before_record_removal(
             tag='hostcode-proj',
         )
     )
+    if unrelated_state is not None:
+        # Model the reported failure: the selected source was moved and an
+        # unrelated persistent export has an unavailable source (or its own
+        # interrupted detach). Neither should block the selected retry.
+        reg.attachments[0].state = 'detaching'
+        reg.attachments.append(AttachmentEntry(
+            host_path=str(tmp_path / 'unavailable'),
+            vm_name=cfg.vm.name,
+            mode='persistent', guest_dst='/workspace/unavailable',
+            tag='hostcode-unavailable', state=unrelated_state,
+            source_dev=1, source_ino=1,
+        ))
     save_store(reg, cfg_path)
+    if unrelated_state is not None:
+        moved = tmp_path / 'moved'
+        host_src.rename(moved)
+        host_src.symlink_to(moved, target_is_directory=True)
 
     syncs: list[Any] = []
     replay_syncs: list[Any] = []
@@ -225,10 +243,12 @@ def test_vm_detach_persistent_prunes_host_and_guest_before_record_removal(
     replay_order: list[str] = []
 
     def record_guest_replay(*args: Any, **kwargs: Any) -> None:
+        assert kwargs['only_guest_dst'] == '/workspace/proj'
         guest_replays.append((args, kwargs))
         replay_order.append('guest')
 
     def record_host_replay(*args: Any, **kwargs: Any) -> None:
+        assert kwargs['only_guest_dst'] == '/workspace/proj'
         host_replays.append((args, kwargs))
         replay_order.append('host')
 
@@ -277,16 +297,19 @@ def test_vm_detach_persistent_prunes_host_and_guest_before_record_removal(
 
     assert rc == 0
     assert len(syncs) == 2
-    assert len(replay_syncs) == 1
+    assert len(replay_syncs) == (1 if unrelated_state is None else 2)
     assert len(host_replays) == 1
     assert len(guest_replays) == 1
     assert replay_order == ['guest', 'host']
     assert guest_replays[0][1]['reconcile_host'] is False
-    assert len(artifact_cleanups) == 1
-    assert (
-        find_attachment_for_vm(load_store(cfg_path), host_src, cfg.vm.name)
-        is None
-    )
+    assert len(artifact_cleanups) == (1 if unrelated_state is None else 0)
+    remaining = load_store(cfg_path)
+    assert find_attachment_for_vm(remaining, host_src, cfg.vm.name) is None
+    if unrelated_state is None:
+        assert not remaining.attachments
+    else:
+        assert len(remaining.attachments) == 1
+        assert remaining.attachments[0] == reg.attachments[1]
 
 
 def test_persistent_detach_retains_detaching_record_when_host_prune_fails(

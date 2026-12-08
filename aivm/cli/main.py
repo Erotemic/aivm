@@ -17,6 +17,7 @@ from loguru import logger as log
 
 from .. import __version__
 from ..access_control import TRUST_MODE
+from ..attachments.health import inspect_attachment_source
 from ..attachments.ownership import attachment_owner_label
 from ..commands import CommandManager
 from ..config_store import load_store
@@ -105,7 +106,7 @@ class ListCLI(_BaseCommand):
         if want in {'all', 'folders'}:
             if want == 'all':
                 print('')
-            print('Attached Folders')
+            print('Attached Folders (saved records; host-source observations only)')
             if not reg.attachments:
                 print('  (none)')
             else:
@@ -121,7 +122,8 @@ class ListCLI(_BaseCommand):
                         f'  - {att.host_path} | vm={att.vm_name} '
                         f'| owner={attachment_owner_label(reg, att.owner_principal_id)} '
                         f'| mode={att.mode} | access={att.access} '
-                        f'| guest_dst={att.guest_dst or "(default)"}'
+                        f'| guest_dst={att.guest_dst or "(default)"} '
+                        f'| state={att.state} | {inspect_attachment_source(att).describe()}'
                     )
         print('')
         print(f'Config store: {reg_path}')

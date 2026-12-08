@@ -183,7 +183,10 @@ class VMCreateCLI(_BaseCommand):
     force: bool = kwconf.Flag(
         False,
         short_alias=['f'],
-        help='Overwrite existing VM entry and recreate VM definition if present.',
+        help=(
+            'Recreate a VM recorded in this store; never adopt an unmanaged '
+            'libvirt domain.'
+        ),
     )
     dry_run: bool = kwconf.Flag(
         False, short_alias=['n'], help='Print actions without running.'

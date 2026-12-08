@@ -171,6 +171,7 @@ def wait_for_ip(
                         'true',
                     ],
                     sudo=False,
+                    role='read',
                     check=False,
                     capture=True,
                 )
@@ -292,10 +293,16 @@ def _ssh_host_key_mismatch_message(cfg: AgentVMConfig, ip: str) -> str:
     return textwrap.dedent(
         f"""
         SSH host key mismatch while waiting for VM {cfg.vm.name} at {ip}.
-        The VM appears to have booted and obtained an IP, but SSH is failing
-        because the cached host key for this address no longer matches.
-        Try removing the stale key and retrying:
-          ssh-keygen -f ~/.ssh/known_hosts -R {ip}
+        SSH refused the host identity for this address. The VM may have been
+        recreated, its key may have changed, or the address may have been
+        reassigned. Do not remove a trusted key merely to bypass this check.
+        Inspect the saved keys:
+          ssh-keygen -F {ip} -l
+        Independently verify the intended VM (for example through its trusted
+        libvirt console) and compare its SSH host-key fingerprints:
+          sudo ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
+        Check the corresponding key type if it is not Ed25519. Update the
+        relevant known_hosts entry only after verifying the identity change.
         """
     ).strip()
 
@@ -341,6 +348,7 @@ def wait_for_ssh(
             res = mgr.run(
                 cmd,
                 sudo=False,
+                role='read',
                 check=False,
                 capture=True,
                 timeout=probe_timeout_s,

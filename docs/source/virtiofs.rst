@@ -62,7 +62,7 @@ This was confirmed live on 2026-05-17: a persistent-root worker sat at
 attached token trees — and a single guest ``drop_caches=2`` took it to **45
 fds within ~30 seconds** (the residual floor is one handle per attachment
 root plus daemon plumbing). See
-``dev/devcheck/virtiofsd_emfile_case_report_2026_05_17.md`` for the full
+``dev/devcheck/virtiofsd-emfile/case_report_2026_05_17.md`` for the full
 post-mortem.
 
 The hidden trigger: the guest's nightly updatedb sweep
@@ -267,5 +267,5 @@ while ``ulimit -n`` looks fine; on the host,
 3. Check why the guard did not prevent it: ``aivm vm fdguard`` (installed?
    timer active? pinned-floor warnings in the journal?).
 4. For evidence collection (fd composition by token/directory/suffix), use
-   ``dev/devcheck/virtiofsd_fd_postmortem.py collect --vm <name>``.
+   ``dev/devcheck/virtiofsd-emfile/fd_postmortem.py collect --vm <name>``.
 5. VM restart remains the last-resort reset.

@@ -98,7 +98,6 @@ from ..status import probe_vm_state
 from ..vm import (
     attach_vm_share,
     detach_vm_share,
-    refresh_cloud_init_seed_for_next_boot,
     vm_share_mappings,
 )
 from ..vm.drift import attachment_has_mapping as drift_attachment_has_mapping
@@ -571,6 +570,7 @@ def run_vm_attach(request: VMAttachRequest) -> int:
             owner_principal_id=attachment.owner_principal_id,
             mirror_home=attachment.mirror_home,
             source_identity=source_identity,
+            authorize_source_change=True,
         )
         if attachment.mode == ATTACHMENT_MODE_PERSISTENT:
             _sync_persistent_attachment_manifest_on_host(
@@ -602,8 +602,11 @@ def run_vm_attach(request: VMAttachRequest) -> int:
                 vm_running=vm_running,
                 only_guest_dst=attachment.guest_dst,
             )
-            if vm_defined and not vm_running:
-                refresh_cloud_init_seed_for_next_boot(cfg, dry_run=False)
+            # The seed is bootstrap state, not attachment state. The host
+            # export is staged above; the next attached session publishes the
+            # guest manifest and installs any missing replay infrastructure.
+            # Do not change NoCloud's instance-id on an existing VM: doing so
+            # can rerun first-boot modules and regenerate SSH host keys.
     if vm_running:
         _reconcile_attachment_in_running_guest(
             context, cfg_path, attachment, host_src, yes=bool(request.yes)
@@ -798,12 +801,15 @@ def _detach_persistent_attachment(
                 ip,
                 dry_run=False,
                 reconcile_host=False,
+                only_guest_dst=resolved.guest_dst,
             )
         _reconcile_persistent_host_binds(
-            cfg, cfg_path, dry_run=False, vm_running=vm_running
+            cfg, cfg_path, dry_run=False, vm_running=vm_running,
+            only_guest_dst=resolved.guest_dst,
         )
         records = _persistent_attachment_records_for_vm(cfg, cfg_path)
-        if not any(record.enabled for record in records):
+        # Other detaching records still need their own durable cleanup.
+        if len(records) == 1 and not records[0].enabled:
             _cleanup_persistent_host_replay_artifacts(
                 cfg, cfg_path, dry_run=False, force=True
             )
@@ -824,15 +830,13 @@ def _detach_persistent_attachment(
     _remove_attachment_record(cfg, cfg_path, attachment)
     # Refresh the unprivileged canonical manifest after finalizing the store.
     # Root replay artifacts were already removed while the detaching record
-    # still made this operation resumable. If other active records remain,
-    # keep their approved manifest and binds converged.
+    # still made this operation resumable when this was the last record.
+    # Otherwise only publish the new manifest: unrelated live exports must
+    # not be reconciled as a side effect of removing this record.
     _sync_persistent_attachment_manifest_on_host(cfg, cfg_path, dry_run=False)
     remaining = _persistent_attachment_records_for_vm(cfg, cfg_path)
-    if any(record.enabled for record in remaining):
+    if remaining:
         _sync_persistent_host_replay_manifest(cfg, cfg_path, dry_run=False)
-        _reconcile_persistent_host_binds(
-            cfg, cfg_path, dry_run=False, vm_running=vm_running
-        )
     return False
 
 

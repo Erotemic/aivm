@@ -11,13 +11,13 @@ from __future__ import annotations
 import os
 import sys
 from contextvars import ContextVar
-from typing import Any, Self, cast
+from typing import Any, Callable, Self
 
 import kwconf
 from loguru import logger
 
 from ..commands import CommandManager
-from ..config_store import find_vm, load_store
+from ..config_store import find_vm, inspect_store_for_preview, load_store
 from ..errors import PrivilegeModeError
 from ..scoped_store import load_scope_profile, resolve_store_scope
 from ..services import bind_active_config_option
@@ -66,13 +66,24 @@ class _BaseCommand(kwconf.Config):
 
     @classmethod
     def cli(cls, *args: Any, **kwargs: Any) -> Self:  # type: ignore
-        parsed = cast(Self, super().cli(*args, **kwargs))
-        cfg_verbosity = _resolve_cfg_verbosity(parsed.config)
-        cfg_yes_sudo = _resolve_cfg_yes_sudo(parsed.config)
-        cfg_auto_approve_readonly_sudo = (
-            _resolve_cfg_auto_approve_readonly_sudo(parsed.config)
+        parsed = super().cli(*args, **kwargs)
+        # Some inspection commands have no --dry-run flag because every
+        # invocation must be read-only, including the settings lookup here.
+        preview = bool(getattr(parsed, 'dry_run', False)) or bool(
+            getattr(cls, '_read_only_store', False)
         )
-        privilege_mode = _resolve_cfg_privilege_mode(parsed.config)
+        cfg_verbosity = _resolve_cfg_verbosity(
+            parsed.config, preview=preview
+        )
+        cfg_yes_sudo = _resolve_cfg_yes_sudo(parsed.config, preview=preview)
+        cfg_auto_approve_readonly_sudo = (
+            _resolve_cfg_auto_approve_readonly_sudo(
+                parsed.config, preview=preview
+            )
+        )
+        privilege_mode = _resolve_cfg_privilege_mode(
+            parsed.config, preview=preview
+        )
         if str(privilege_mode).strip().lower() == 'never':
             raise PrivilegeModeError(
                 'behavior.privilege_mode = never is not supported in this '
@@ -111,7 +122,9 @@ class _BaseCommand(kwconf.Config):
         return parsed
 
 
-def _resolve_cfg_verbosity(config_opt: str | None) -> int:
+def _resolve_cfg_verbosity(
+    config_opt: str | None, *, preview: bool = False
+) -> int:
     cfg_verbosity = 1
     try:
         scope = resolve_store_scope(config_opt)
@@ -119,7 +132,9 @@ def _resolve_cfg_verbosity(config_opt: str | None) -> int:
         if scope.is_machine:
             return int(load_scope_profile(scope).behavior.verbose or 1)
         if path.exists():
-            reg = load_store(path)
+            reg = (
+            inspect_store_for_preview(path) if preview else load_store(path)
+        )
             behavior_verbose = int(reg.behavior.verbose or 1)
             if behavior_verbose != 1:
                 cfg_verbosity = behavior_verbose
@@ -134,7 +149,9 @@ def _resolve_cfg_verbosity(config_opt: str | None) -> int:
     return cfg_verbosity
 
 
-def _resolve_cfg_yes_sudo(config_opt: str | None) -> bool:
+def _resolve_cfg_yes_sudo(
+    config_opt: str | None, *, preview: bool = False
+) -> bool:
     cfg_yes_sudo = False
     try:
         scope = resolve_store_scope(config_opt)
@@ -142,14 +159,18 @@ def _resolve_cfg_yes_sudo(config_opt: str | None) -> bool:
         if scope.is_machine:
             return load_scope_profile(scope).behavior.yes_sudo
         if path.exists():
-            reg = load_store(path)
+            reg = (
+            inspect_store_for_preview(path) if preview else load_store(path)
+        )
             cfg_yes_sudo = reg.behavior.yes_sudo
     except Exception:
         cfg_yes_sudo = False
     return cfg_yes_sudo
 
 
-def _resolve_cfg_privilege_mode(config_opt: str | None) -> str:
+def _resolve_cfg_privilege_mode(
+    config_opt: str | None, *, preview: bool = False
+) -> str:
     from ..modes import DEFAULT_PRIVILEGE_MODE, normalize_privilege_mode
 
     # An unreadable store falls back to the default, but a store that names
@@ -167,13 +188,17 @@ def _resolve_cfg_privilege_mode(config_opt: str | None) -> str:
         path = scope.store_path
         if not path.exists():
             return str(DEFAULT_PRIVILEGE_MODE)
-        reg = load_store(path)
+        reg = (
+            inspect_store_for_preview(path) if preview else load_store(path)
+        )
     except Exception:
         return str(DEFAULT_PRIVILEGE_MODE)
     return str(normalize_privilege_mode(reg.behavior.privilege_mode))
 
 
-def _resolve_cfg_auto_approve_readonly_sudo(config_opt: str | None) -> bool:
+def _resolve_cfg_auto_approve_readonly_sudo(
+    config_opt: str | None, *, preview: bool = False
+) -> bool:
     auto_approve_readonly_sudo = True
     try:
         scope = resolve_store_scope(config_opt)
@@ -181,11 +206,20 @@ def _resolve_cfg_auto_approve_readonly_sudo(config_opt: str | None) -> bool:
         if scope.is_machine:
             return load_scope_profile(scope).behavior.auto_approve_readonly_sudo
         if path.exists():
-            reg = load_store(path)
+            reg = (
+            inspect_store_for_preview(path) if preview else load_store(path)
+        )
             auto_approve_readonly_sudo = reg.behavior.auto_approve_readonly_sudo
     except Exception:
         auto_approve_readonly_sudo = True
     return auto_approve_readonly_sudo
+
+
+def _compact_log_format(record: Any) -> str:
+    """Keep INFO labels from competing visually with command lines."""
+    if record['level'].name == 'INFO':
+        return '<dim>{level}:</dim> {message}\n{exception}'
+    return '<level>{level}: {message}</level>\n{exception}'
 
 
 def _setup_logging(args_verbose: int, cfg_verbosity: int) -> None:
@@ -203,12 +237,18 @@ def _setup_logging(args_verbose: int, cfg_verbosity: int) -> None:
     if _LAST_LOGGING_STATE == state:
         return
     logger.remove()
-    logger.add(
-        sys.stderr,
-        level=level,
-        colorize=colorize,
-        format='<green>{time:YYYY-MM-DD HH:mm:ss.SSS}</green> | <level>{level: <8}</level> | <cyan>{name}</cyan>:<cyan>{function}</cyan>:<cyan>{line}</cyan> - <level>{message}</level>',
-    )
+    # Default logs are an operator transcript, not a Python stack trace.
+    # Keep the original attribution when explicitly asking for diagnostics.
+    if level in {'DEBUG', 'TRACE'}:
+        log_format: str | Callable[[Any], str] = (
+            '<green>{time:YYYY-MM-DD HH:mm:ss.SSS}</green> | '
+            '<level>{level: <8}</level> | '
+            '<cyan>{name}</cyan>:<cyan>{function}</cyan>:<cyan>{line}</cyan> - '
+            '<level>{message}</level>'
+        )
+    else:
+        log_format = _compact_log_format
+    logger.add(sys.stderr, level=level, colorize=colorize, format=log_format)
     _LAST_LOGGING_STATE = state
     log.debug(
         'Logging configured at {} (effective_verbosity={}, colorize={})',

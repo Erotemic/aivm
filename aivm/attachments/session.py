@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import shlex
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -18,6 +19,7 @@ from ..config_store import (
     find_attachment_for_vm,
     find_attachments_for_vm,
     load_store,
+    inspect_store_for_preview,
     remove_attachment,
     update_store,
     upsert_attachment,
@@ -29,6 +31,7 @@ from ..firewall import ensure_firewall_ready
 from ..fs_identity import FilesystemIdentity, directory_identity
 from ..host import HostCapability, ensure_host_capability
 from ..net import ensure_network
+from ..scoped_store import resolve_store_scope
 from ..services import (
     PreparedSession,
     maybe_offer_create_ssh_identity,
@@ -179,8 +182,13 @@ def _record_attachment(
     owner_principal_id: str = '',
     mirror_home: str = MIRROR_HOME_AUTO,
     source_identity: FilesystemIdentity | None = None,
+    authorize_source_change: bool = False,
 ) -> Path:
-    """Persist one owner-scoped attachment under the store lock."""
+    """Persist one owner-scoped attachment under the store lock.
+
+    Existing persistent source pins may change only on explicit attach, not
+    incidental registration during ssh/code session preparation.
+    """
     lexical_str = str(host_src.expanduser().absolute())
     resolved_str = str(host_src.resolve())
     owner = str(owner_principal_id or '').strip()
@@ -203,6 +211,41 @@ def _record_attachment(
             owner_principal_id=(owner if owner else None),
         )
         aliases = list(existing.host_lexical_paths or []) if existing else []
+        if existing is not None and mode == ATTACHMENT_MODE_PERSISTENT:
+            if existing.state != 'active':
+                raise AIVMError(
+                    f'Attachment {existing.host_path} is still detaching. '
+                    f'Run aivm detach {host_src} before attaching again.'
+                )
+            changed = (
+                existing.host_path != resolved_str
+                or (existing.source_dev, existing.source_ino) != (source_dev, source_ino)
+            )
+            if changed and not authorize_source_change:
+                raise AIVMError(
+                    f'Persistent attachment source changed: {existing.host_path} '
+                    f'-> {resolved_str}. Run aivm attach {host_src} to explicitly '
+                    'authorize the current directory before opening a session.'
+                )
+            if changed:
+                if any(
+                    item is not existing and item.vm_name == cfg.vm.name
+                    and item.owner_principal_id == owner
+                    and item.host_path == resolved_str
+                    for item in reg.attachments
+                ):
+                    raise AIVMError(
+                        f'Cannot relocate attachment: {resolved_str} already has a record.'
+                    )
+                logger.warning(
+                    'Explicit attach reauthorizes persistent source {} -> {}',
+                    existing.host_path, resolved_str,
+                )
+                if existing.host_path != resolved_str and existing.host_path not in aliases:
+                    aliases.append(existing.host_path)
+                # Keep the selected record's identity and avoid a duplicate
+                # under the new canonical path when upsert replaces it.
+                existing.host_path = resolved_str
         if lexical_str != resolved_str and lexical_str not in aliases:
             aliases.append(lexical_str)
         upsert_network(reg, network=cfg.network, firewall=cfg.firewall)
@@ -342,6 +385,8 @@ def _saved_vm_attachments(
     reg = load_store(cfg_path)
     attachments: list[ResolvedAttachment] = []
     seen_sources: set[str] = set()
+    missing = 0
+    not_directory = 0
     if primary_attachment is not None:
         primary_source = str(Path(primary_attachment.source_dir).resolve())
         attachments.append(primary_attachment)
@@ -369,14 +414,16 @@ def _saved_vm_attachments(
         if source_dir in seen_sources:
             continue
         if not host_src.exists():
-            log.warning(
-                'Skipping saved attachment for VM {} because host path is missing: {}',
+            missing += 1
+            log.debug(
+                'Skipping saved attachment for VM {} because host path is unavailable: {}',
                 cfg.vm.name,
                 host_src,
             )
             continue
         if not host_src.is_dir():
-            log.warning(
+            not_directory += 1
+            log.debug(
                 'Skipping saved attachment for VM {} because host path is not a directory: {}',
                 cfg.vm.name,
                 host_src,
@@ -392,6 +439,19 @@ def _saved_vm_attachments(
             )
         )
         seen_sources.add(source_dir)
+    if missing or not_directory:
+        log.warning(
+            'VM {}: skipped {} saved attachment(s) during restore '
+            '({} unavailable host paths, {} not directories). Review: {} '
+            '(full details at -vv).',
+            cfg.vm.name,
+            missing + not_directory,
+            missing,
+            not_directory,
+            shlex.join([
+                'aivm', 'list', '--section', 'folders', '--config', str(cfg_path),
+            ]),
+        )
     return attachments
 
 
@@ -786,7 +846,8 @@ def _reconcile_attached_vm(
                         _ensure_persistent_root_parent_dir(cfg, dry_run=False)
                         if config_store_path is not None:
                             export_result = _reconcile_persistent_host_exports(
-                                cfg, config_store_path, dry_run=False
+                                cfg, config_store_path, dry_run=False,
+                                foreground_token=attachment.tag,
                             )
                             for record in export_result.records:
                                 if (
@@ -1061,6 +1122,21 @@ def _prepare_attached_session(
         raise AIVMError(
             f'Aborted: declined to attach sensitive path {host_src}.'
         )
+
+    # The normal context loader takes a writable store lock, including on a
+    # missing store. Preview a first VM before entering that path so resolving
+    # a missing VM cannot create a configuration directory or lock file.
+    if dry_run and bootstrap_missing_vm is not None:
+        preview_scope = resolve_store_scope(config_opt)
+        preview_store = inspect_store_for_preview(preview_scope.store_path)
+        if not preview_store.vms:
+            bootstrap_missing_vm(
+                RuntimeError(
+                    f'No VM definitions found in config store: '
+                    f'{preview_scope.store_path}. Run `aivm config init` '
+                    'then `aivm vm create` first.'
+                )
+            )
 
     try:
         context, cfg_path = resolve_context_for_code(

@@ -457,6 +457,7 @@ def create_or_start_vm(
                     CommandManager.current().run(
                         cmd_no_uefi,
                         sudo=virsh_needs_sudo(),
+                        role='modify',
                         check=True,
                         capture=True,
                     )

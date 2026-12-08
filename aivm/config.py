@@ -286,7 +286,7 @@ class VirtiofsConfig:
     intentionally ignores non-empty values for now: AIVM must not silently
     generate host-side executables/scripts and configure libvirt to run them.
 
-    See ``dev/design/future/virtiofsd-inode-file-handles.md`` before
+    See ``docs/planning/external-virtiofsd.md`` before
     re-enabling any strategy for passing ``--inode-file-handles``.
     """
 
@@ -345,7 +345,7 @@ def _toml_escape(s: str) -> str:
 
 def agent_vm_config_asdict(cfg: AgentVMConfig) -> dict[str, object]:
     """Serialize config while preserving the flat registry-backed tools table."""
-    d = asdict(cfg)
+    d: dict[str, object] = {**asdict(cfg)}
     d['tools'] = cfg.tools.as_flat_dict()
     return d
 

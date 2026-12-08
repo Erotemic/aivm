@@ -103,6 +103,10 @@ def _parse_store_header(raw: dict[str, object], reg: Store) -> int:
     return parsed_schema_version
 
 
+def _lexical_dir(path: str | Path) -> str:
+    return str(Path(path).expanduser().absolute())
+
+
 def _norm_dir(path: str | Path) -> str:
     p = Path(path).expanduser()
     try:
@@ -184,13 +188,16 @@ def _attachment_from_dict(
     owner = inherited_vm_name or explicit_vm_name
     if not host_path or not owner:
         return None
+    mode = str(item.get('mode', DEFAULT_ATTACHMENT_MODE) or DEFAULT_ATTACHMENT_MODE)
     return AttachmentEntry(
-        host_path=_norm_dir(host_path),
+        # A persistent source name and its inode pin form one authorization.
+        # Reading config must not silently replace either with a symlink target.
+        host_path=(
+            _lexical_dir(host_path) if mode == 'persistent' else _norm_dir(host_path)
+        ),
         vm_name=owner,
         owner_principal_id=str(item.get('owner_principal_id', '')).strip(),
-        mode=str(
-            item.get('mode', DEFAULT_ATTACHMENT_MODE) or DEFAULT_ATTACHMENT_MODE
-        ),
+        mode=mode,
         access=str(item.get('access', 'rw') or 'rw'),
         guest_dst=str(item.get('guest_dst', '')).strip(),
         tag=str(item.get('tag', '')).strip(),

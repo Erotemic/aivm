@@ -324,3 +324,103 @@ def test_maybe_offer_create_ssh_identity_generates_distinct_aivm_key(
     assert any(
         cmd[:4] == ['ssh-keygen', '-q', '-t', 'ed25519'] for cmd in calls
     )
+
+
+@pytest.mark.parametrize('verbosity', [1, 2, 3])
+def test_logging_transcript_and_diagnostic_formats(verbosity: int) -> None:
+    import os
+    import subprocess
+    import sys
+
+    code = f"""
+from aivm.cli._common import _setup_logging
+from loguru import logger
+_setup_logging({verbosity}, 1)
+logger.info('command transcript marker')
+logger.warning('warning marker')
+logger.debug('debug marker')
+logger.trace('trace marker')
+"""
+    result = subprocess.run(
+        [sys.executable, '-c', code], capture_output=True, text=True,
+        check=True, env={**os.environ, 'NO_COLOR': '1'},
+    )
+    if verbosity == 1:
+        assert result.stderr == (
+            'INFO: command transcript marker\nWARNING: warning marker\n'
+        )
+    else:
+        assert re.search(
+            r'\d{4}-\d{2}-\d{2} .*\| INFO +\| .* - command transcript marker',
+            result.stderr,
+        )
+        assert 'debug marker' in result.stderr
+        assert ('trace marker' in result.stderr) == (verbosity == 3)
+
+
+def test_transcript_colors_preserve_plain_text_and_command_arguments() -> None:
+    """Exercise the real log sink, not the plain-message test recorder."""
+    import os
+    import subprocess
+    import sys
+
+    code = r'''
+import os
+import sys
+from unittest.mock import patch
+from aivm.cli._common import _setup_logging
+from aivm.commands import CommandManager, Elided
+from loguru import logger
+from subprocess import CompletedProcess
+
+sys.stderr.isatty = lambda: os.environ['TEST_TTY'] == '1'
+_setup_logging(int(os.environ['TEST_VERBOSITY']), 1)
+mgr = CommandManager(yes=True)
+with patch('aivm.commands.os.geteuid', return_value=0), \
+     patch('aivm.commands.subprocess.run', side_effect=[CompletedProcess([], 3, '', ''), CompletedProcess([], 0, '', '')]):
+    with mgr.step('Reconcile <red>literal</red>'):
+        # A sudo-requesting read stays visible in a plan, even as root.
+        mgr.submit(['findmnt', '<red>literal</red>'], sudo=True, role='read',
+                   check=False, summary='Inspect export')
+        mgr.submit(['mount', '--bind', '/source', '/export'], role='modify')
+# Unprivileged read results may be DEBUG-only. Exercise a visible nonzero.
+with patch('aivm.commands.subprocess.run', return_value=CompletedProcess([], 3, '', '')):
+    with mgr.step('Tolerated result'):
+        mgr.submit(['test-helper'], role='modify', check=False)
+CommandManager(dry_run=True).preview(['bash', '-c', Elided('echo hello', 'script')])
+logger.warning('warning marker')
+logger.error('error marker')
+'''
+    env = os.environ.copy()
+    env.pop('NO_COLOR', None)
+
+    def run(tty: bool, no_color: bool = False, verbosity: int = 1) -> str:
+        test_env = {**env, 'TEST_TTY': '1' if tty else '0',
+                    'TEST_VERBOSITY': str(verbosity)}
+        if no_color:
+            test_env['NO_COLOR'] = '1'
+        result = subprocess.run(
+            [sys.executable, '-c', code], capture_output=True, text=True,
+            check=False, env=test_env,
+        )
+        assert result.returncode == 0, result.stderr
+        return result.stderr
+
+    colored = run(True)
+    plain = run(False)
+    assert '\x1b[' not in plain
+    assert run(True, no_color=True) == plain
+    assert re.sub(r'\x1b\[[0-9;]*m', '', colored) == plain
+    assert '\x1b[2mINFO:' in colored
+    assert '\x1b[1mStep: Reconcile <red>literal</red>' in colored
+    assert "\x1b[36mfindmnt '<red>literal</red>'" in colored
+    assert '\x1b[36mmount --bind /source /export' in colored
+    assert 'EXIT [' not in plain
+    assert '\x1b[33mCheck [1] returned nonzero: Inspect export' in colored
+    debug = run(True, verbosity=2)
+    assert '\x1b[32mEXIT [2]: 0' in debug
+    assert '\x1b[33mEXIT [1]: 3' in debug
+    assert '\x1b[33mDRYRUN:' in colored
+    assert '<<OMITTED script>>' in plain
+    assert 'WARNING: warning marker' in plain
+    assert 'ERROR: error marker' in plain
