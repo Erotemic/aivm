@@ -29,7 +29,7 @@ the aggregate-config and scope-reconstruction lists are intended to shrink.
 | `aivm.vm.update.virtiofs` | `aivm.legacy.pre_0_6_0` | `aivm/vm/update/virtiofs.py` | 1 |
 | `aivm.vm.update.virtiofs` | `aivm.legacy.pre_0_6_0.virtiofsd_wrapper` | `aivm/vm/update/virtiofs.py` | 1 |
 
-## Canonical `AgentVMConfig` references (275)
+## Canonical `AgentVMConfig` references (276)
 
 `ResolvedVMContext.effective_cfg` deliberately carries this aggregate
 compatibility view while canonical runtime consumers are narrowed.
@@ -62,7 +62,7 @@ compatibility view while canonical runtime consumers are narrowed.
 | `aivm.config_store.resolve` | `aivm/config_store/resolve.py` | 1 |
 | `aivm.credentials.agent_guest` | `aivm/credentials/agent_guest.py` | 4 |
 | `aivm.credentials.guest` | `aivm/credentials/guest.py` | 8 |
-| `aivm.credentials.guest_config` | `aivm/credentials/guest_config.py` | 6 |
+| `aivm.credentials.guest_config` | `aivm/credentials/guest_config.py` | 7 |
 | `aivm.credentials.service` | `aivm/credentials/service.py` | 5 |
 | `aivm.detect` | `aivm/detect.py` | 1 |
 | `aivm.enrollment` | `aivm/enrollment.py` | 2 |

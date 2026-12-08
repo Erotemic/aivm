@@ -2860,6 +2860,12 @@
         },
         {
           "imported": "aivm.errors",
+          "importer": "aivm.credentials.guest_config",
+          "occurrences": 1,
+          "path": "aivm/credentials/guest_config.py"
+        },
+        {
+          "imported": "aivm.errors",
           "importer": "aivm.credentials.keys",
           "occurrences": 1,
           "path": "aivm/credentials/keys.py"

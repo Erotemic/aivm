@@ -25,6 +25,13 @@ We aim to adhere to [semantic versioning](https://semver.org/spec/v2.0.0.html).
   visibility policy. Dry-run previews also include commands appended after an
   earlier preview.
 
+### Steady-state foreground preparation
+* Inspect guest SSH-agent routing includes, derived public selectors, managed
+  configs and stale selector directories over a single SSH connection on the
+  healthy path. Retain live checks, the existing ordered repair and approval
+  path on drift, and separate forwarding verification. Incomplete inspection
+  results cannot establish readiness.
+
 ### Attachment source inventory and diagnostics
 * Show saved lifecycle state and current host-source observations in the
   folder inventory, distinguishing persistent identity drift, missing paths,
