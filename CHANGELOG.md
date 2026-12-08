@@ -11,6 +11,9 @@ We aim to adhere to [semantic versioning](https://semver.org/spec/v2.0.0.html).
   call sites and retain the existing visibility and approval rules.
 
 ### Compact operator transcript
+* Move numbered exit statuses to DEBUG. Keep concise nonzero observations
+  and actual failure diagnostics visible; persistent SSH/rsync retries
+  announce the next attempt and delay.
 * Defer successful routine local read-only probes in automatic plans to DEBUG,
   including all-routine-read step headings. Keep complete approval and dry-run
   previews, privileged and nonroutine commands, and nonzero observations

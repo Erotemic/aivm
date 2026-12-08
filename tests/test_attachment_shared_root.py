@@ -494,7 +494,7 @@ def test_shared_root_host_bind_prompts_once_per_privileged_step(
     # remains visible and explains why the subsequent bind is necessary.
     assert 'Step: Inspect shared-root host bind state' not in messages
     assert any(
-        msg.startswith('EXIT [1] Inspect shared-root host bind state: 1 (unchecked)\nfindmnt ')
+        msg.startswith('Check [1] returned nonzero: Inspect current source for host bind target\nfindmnt ')
         for msg in messages
     )
     assert 'Step: Prepare host bind targets' in messages
@@ -742,7 +742,7 @@ def test_shared_root_vm_mapping_uses_named_steps_and_per_step_prompts(
     # late-added privileged fallback must both still be visible.
     assert 'Step: Inspect shared-root VM mapping' not in messages
     assert any(
-        msg.startswith('EXIT [1] Inspect shared-root VM mapping: 1 (unchecked)\nenv LC_ALL=C virsh ')
+        msg.startswith('Check [1] returned nonzero: Inspect VM virtiofs mappings for vm-shared-root-map\nenv LC_ALL=C virsh ')
         for msg in messages
     )
     assert (

@@ -129,7 +129,8 @@ copy the shown commands and perform the equivalent work without AIVM.
   `modify`. Do not rely on later intent scopes to classify queued commands.
 - Compact the transcript, not the evidence. A grouped plan may print each
   command once in its numbered preview, then identify the exact previewed
-  command by number when it runs and report its exit status. If a command was
+  command by number when it runs. Keep numeric exit statuses at DEBUG;
+  successful commands need no separate INFO result. If a command was
   not previewed or its actual argv differs (including the sudo prefix), log
   it at execution using the ordinary visibility policy. A preview is not an
   execution record. Preserve full execution lines and source locations at
@@ -139,8 +140,10 @@ copy the shown commands and perform the equivalent work without AIVM.
   conservative presentation policy; do not add ad-hoc quiet flags to call
   sites. Keep privileged, interactive, transport, script, unknown and
   payload-eliding commands visible in plans. If a deferred probe returns
-  nonzero, show its command and status (without treating a tolerated status
-  as an error). Interactive approval and dry-run previews remain complete.
+  nonzero, show its command and a concise observation without treating a
+  tolerated status as an error. Report retry decisions at the caller that
+  actually retries; never infer a retry from a nonzero result. Interactive
+  approval and dry-run previews remain complete.
 - When generated files or helper programs are part of the operation, make their
   installed location discoverable and keep their update/install commands
   visible. Users should be able to inspect the exact code AIVM asks root or a

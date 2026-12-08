@@ -531,6 +531,7 @@ def test_persistent_manifest_sync_retries_transient_ssh_banner_failures(
     save_store(Store(), cfg_path)
     _redirect_appdir(monkeypatch, tmp_path)
     activate_manager(monkeypatch)
+    messages = capture_logs(monkeypatch, 'aivm.attachments.persistent.transport.log')
     monkeypatch.setattr(
         'aivm.attachments.persistent.transport.time.sleep', lambda s: None
     )
@@ -559,6 +560,7 @@ def test_persistent_manifest_sync_retries_transient_ssh_banner_failures(
         cfg, '10.0.0.5', dry_run=False
     )
 
+    assert any('Transient rsync failure:' in m and 'Retrying in 2s (attempt 2/4)' in m for m in messages)
     assert changed is True
     assert attempts['rsync'] == 3  # two preview attempts, then the real transfer
     assert rec.count('rsync') == 3
@@ -1217,6 +1219,7 @@ def test_persistent_guest_root_script_accepts_degraded_exit(
     cfg.paths.ssh_identity_file = str(tmp_path / 'id_ed25519')
     cfg.vm.user = 'agent'
     activate_manager(monkeypatch)
+    messages = capture_logs(monkeypatch, 'aivm.attachments.persistent.transport.log')
     command_recorder(
         monkeypatch,
         {'ssh': FakeProc(returncode=3, stderr='source unavailable')},
@@ -1236,6 +1239,7 @@ def test_persistent_guest_root_script_accepts_degraded_exit(
     assert result is not None
     assert result.code == 3
     assert result.stderr == 'source unavailable'
+    assert not any('Retrying' in m for m in messages)
 
 
 def test_persistent_guest_root_script_retries_transient_banner_failures(
@@ -1252,6 +1256,7 @@ def test_persistent_guest_root_script_retries_transient_banner_failures(
     cfg.paths.ssh_identity_file = str(tmp_path / 'id_ed25519')
     cfg.vm.user = 'agent'
     activate_manager(monkeypatch)
+    messages = capture_logs(monkeypatch, 'aivm.attachments.persistent.transport.log')
     monkeypatch.setattr(
         'aivm.attachments.persistent.transport.time.sleep', lambda s: None
     )
@@ -1282,6 +1287,7 @@ def test_persistent_guest_root_script_retries_transient_banner_failures(
         check=True,
     )
 
+    assert any('Transient SSH failure:' in m and 'Retrying in 2s (attempt 2/4)' in m for m in messages)
     assert attempts['n'] == 2
     assert rec.count('ssh') == 2
     assert result is not None

@@ -374,7 +374,7 @@ from loguru import logger
 from subprocess import CompletedProcess
 
 sys.stderr.isatty = lambda: os.environ['TEST_TTY'] == '1'
-_setup_logging(1, 1)
+_setup_logging(int(os.environ['TEST_VERBOSITY']), 1)
 mgr = CommandManager(yes=True)
 with patch('aivm.commands.os.geteuid', return_value=0), \
      patch('aivm.commands.subprocess.run', side_effect=[CompletedProcess([], 3, '', ''), CompletedProcess([], 0, '', '')]):
@@ -394,8 +394,9 @@ logger.error('error marker')
     env = os.environ.copy()
     env.pop('NO_COLOR', None)
 
-    def run(tty: bool, no_color: bool = False) -> str:
-        test_env = {**env, 'TEST_TTY': '1' if tty else '0'}
+    def run(tty: bool, no_color: bool = False, verbosity: int = 1) -> str:
+        test_env = {**env, 'TEST_TTY': '1' if tty else '0',
+                    'TEST_VERBOSITY': str(verbosity)}
         if no_color:
             test_env['NO_COLOR'] = '1'
         result = subprocess.run(
@@ -414,8 +415,11 @@ logger.error('error marker')
     assert '\x1b[1mStep: Reconcile <red>literal</red>' in colored
     assert "\x1b[36mfindmnt '<red>literal</red>'" in colored
     assert '\x1b[36mmount --bind /source /export' in colored
-    assert '\x1b[32mEXIT [2]: 0' in colored
-    assert '\x1b[33mEXIT [1]: 3' in colored
+    assert 'EXIT [' not in plain
+    assert '\x1b[33mCheck [1] returned nonzero: Inspect export' in colored
+    debug = run(True, verbosity=2)
+    assert '\x1b[32mEXIT [2]: 0' in debug
+    assert '\x1b[33mEXIT [1]: 3' in debug
     assert '\x1b[33mDRYRUN:' in colored
     assert '<<OMITTED script>>' in plain
     assert 'WARNING: warning marker' in plain

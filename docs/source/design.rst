@@ -161,8 +161,9 @@ Observability
   verbosity/detail flags.
 * Default INFO logs use compact level-prefixed messages. Numbered plan
   previews expose the commands before approval; the execution transcript
-  references those numbers and reports exit statuses instead of repeating
-  unchanged command lines. A command that was not previewed (or whose actual
+  references those numbers instead of repeating unchanged command lines.
+  Numeric exit statuses are at DEBUG; successful operations have no
+  separate INFO result line. A command that was not previewed (or whose actual
   arguments differ) still prints at execution according to the existing
   visibility policy. ``-vv`` restores timestamps, source locations, full
   execution lines and elided arguments. Approval and dry-run semantics are
@@ -170,12 +171,14 @@ Observability
 * Automatically approved plans defer successful routine local read-only
   probes, including all-read step headings, to DEBUG. Mixed plans keep their
   original command numbers and note the count of deferred previews. A nonzero
-  observation still shows its command and status at normal verbosity. All
+  observation still shows its command and a concise result at normal
+  verbosity. The caller reports a retry only when actually retrying. All
   commands remain visible before an interactive approval prompt or in dry-run.
 * Interactive transcripts use bold step headings, cyan command lines, green
-  zero exit codes, and yellow nonzero exit codes, dry-run markers and approval
-  notices. Color does not encode additional information: a tolerated nonzero
-  exit is not necessarily an error. Redirected logs and ``NO_COLOR`` retain
+  zero exit codes at DEBUG, and yellow nonzero observations, dry-run markers
+  and approval notices. Color does not encode additional information: a
+  tolerated nonzero exit is not necessarily an error. Redirected logs and
+  ``NO_COLOR`` retain
   the same text without styling.
 
 
@@ -383,11 +386,13 @@ are only a presentation safeguard: they cannot classify a write as a read.
 An automatic all-routine-read step has its heading, preview and successful
 execution at DEBUG. In a mixed automatic step, the INFO preview retains the
 original ordinals and states how many routine reads are deferred. Visible
-previewed commands retain their INFO execution markers and statuses. A
-late-added visible command prints its complete execution line. A deferred
-nonzero result is shown with the concrete command and status; a tolerated
-nonzero is not necessarily an error. Checked failures, launch errors,
-timeouts and signal termination remain visible. Existing standalone read
+previewed commands retain their INFO execution markers. Numeric exit
+statuses are logged at DEBUG. A late-added visible command prints its
+complete execution line. A deferred nonzero result is shown with the
+concrete command and a concise observation; a tolerated nonzero is not
+necessarily an error. Retry messages describe real retry decisions made by
+the caller, not every unchecked nonzero result. Checked failures, launch
+errors, timeouts and signal termination remain visible. Existing standalone read
 visibility is unchanged.
 
 The programmatic design report ``dev/design/programatic/command_policy.py``

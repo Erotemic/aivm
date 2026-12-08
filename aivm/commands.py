@@ -2351,7 +2351,7 @@ class CommandManager:
         # 'modify' and stays loud, so an unaudited path is heard, not skipped.
         quiet = role == 'read' and not escalated
         if plan_position is not None:
-            # Keep each visible plan item's execution/outcome visible as
+            # Keep each visible plan item's execution visible as
             # well. Late additions get the same conservative visibility
             # policy, even when they had no preview at all.
             quiet = (
@@ -2446,6 +2446,13 @@ class CommandManager:
             len(res.stdout),
             len(res.stderr),
         )
+        if plan_position is not None:
+            # Keep exact process statuses available without adding an EXIT
+            # line to every successful operation at normal verbosity.
+            if res.code == 0:
+                local_log.debug('<green>EXIT [{}]: {}</green>', ordinal, res.code)
+            else:
+                local_log.debug('<yellow>EXIT [{}]: {}</yellow>', ordinal, res.code)
         if spec.check and res.code != 0:
             local_log.error(
                 'Command failed code={}:\n<cyan>{}</cyan>\nstderr={}\nstdout={}',
@@ -2457,27 +2464,29 @@ class CommandManager:
             if quiet:
                 self._announce_omissions(omissions, _stacklevel=_stacklevel)
             raise CommandError(cmd, res)
-        if quiet and res.code < 0:
+        if res.code < 0 and (quiet or plan_position is not None):
             # A signal is not an ordinary no-match exit, even for a probe
             # whose caller deliberately tolerates nonzero statuses.
             local_log.warning(
                 'Command terminated by signal {}:\n<cyan>{}</cyan>',
                 -res.code, run_line,
             )
-            self._announce_omissions(omissions, _stacklevel=_stacklevel)
-        elif quiet and plan_position is not None and res.code != 0:
-            # A caller tolerating an exit code does not establish that the
-            # observation succeeded. Keep the actual command and result at
-            # INFO for newly deferred plan probes; do not call it an error.
-            local_log.info(
-                '<yellow>EXIT [{}] {}: {} (unchecked)</yellow>\n<cyan>{}</cyan>',
-                ordinal, title, res.code, run_line,
-            )
-        if plan_position is not None:
-            # Nonzero is not necessarily a failure (e.g. findmnt with no
-            # match), so keep unchecked results amber, not error red.
-            if res.code == 0:
-                emit('<green>EXIT [{}]: {}</green>', ordinal, res.code)
+            if quiet:
+                self._announce_omissions(omissions, _stacklevel=_stacklevel)
+        elif plan_position is not None and res.code != 0:
+            # An unchecked result may be expected (e.g. no mount match).
+            # Only the caller knows whether repair, retry or stopping is
+            # appropriate. Do not invent a retry or report a fatal error.
+            label = 'Check' if role == 'read' else 'Command'
+            summary = spec.summary or title
+            if quiet:
+                local_log.info(
+                    '<yellow>{} [{}] returned nonzero: {}</yellow>\n<cyan>{}</cyan>',
+                    label, ordinal, summary, run_line,
+                )
             else:
-                emit('<yellow>EXIT [{}]: {}</yellow>', ordinal, res.code)
+                local_log.info(
+                    '<yellow>{} [{}] returned nonzero: {}</yellow>',
+                    label, ordinal, summary,
+                )
         return res

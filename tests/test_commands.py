@@ -1512,9 +1512,8 @@ def test_plan_transcript_shows_commands_once_and_records_execution(
         '  [1] Inspect export (read-only)\nsudo findmnt --mountpoint /export',
         '  [2] Mount export\nsudo mount --bind /source /export',
         'RUN [1] Reconcile export',
-        'EXIT [1]: 3',
+        'Check [1] returned nonzero: Inspect export',
         'RUN [2] Reconcile export',
-        'EXIT [2]: 0',
     ]
 
 
@@ -1535,6 +1534,7 @@ def test_plan_transcript_verbose_retains_full_execution_and_payload(
     assert 'RUN [1] Run script' in messages
     assert any(m.startswith('RUN [1] Run script:\nsudo bash -c ') for m in messages)
     assert any('raw command:' in m and script in m for m in messages)
+    assert 'EXIT [1]: 0' in messages
 
 
 def test_plan_transcript_late_additions_are_not_suppressed(
@@ -1548,7 +1548,7 @@ def test_plan_transcript_late_additions_are_not_suppressed(
         mgr.run(['mount', '--bind', '/source', '/export'], sudo=True, role='modify')
     assert 'RUN [1] Extend export' in messages
     assert 'RUN [2] Extend export:\nsudo mount --bind /source /export' in messages
-    assert 'EXIT [2]: 0' in messages
+    assert not any(m.startswith('EXIT [') for m in messages)
 
 
 def test_plan_transcript_changed_sudo_prefix_is_not_suppressed(
@@ -1655,7 +1655,7 @@ def test_automatic_plan_defers_local_probe_transcript(
         assert '  2 routine read-only command(s) at -vv' in messages
         assert '  [3] Command\nmount --bind /source /export' in messages
         assert 'RUN [3] Inspect and reconcile' in messages
-        assert 'EXIT [3]: 0' in messages
+        assert ('EXIT [3]: 0' in messages) == debug
     elif not debug:
         assert messages == []
 
@@ -1695,7 +1695,7 @@ def test_interactive_plan_shows_every_probe_before_approval(
         run_plan()
         assert len(calls) == 2
         assert 'RUN [1] Reconcile' in messages
-        assert 'EXIT [1]: 0' in messages
+        assert 'EXIT [1]: 0' not in messages
 
 
 def test_dryrun_never_defers_local_probe_preview(monkeypatch: MonkeyPatch) -> None:
@@ -1738,7 +1738,7 @@ def test_automatic_plan_preserves_nonroutine_read_previews(
     assert 'Step: Inspect with visible context' in messages
     assert any('  [1] Command (read-only)' in m for m in messages)
     assert 'RUN [1] Inspect with visible context' in messages
-    assert 'EXIT [1]: 0' in messages
+    assert 'EXIT [1]: 0' not in messages
 
 
 @pytest.mark.parametrize('kind', ['checked', 'signal', 'missing', 'permission', 'timeout', 'oserror'])
@@ -1790,7 +1790,7 @@ def test_quiet_plan_late_privileged_probe_remains_visible(
         mgr.run(['stat', '/export'], role='read', sudo=True)
     assert not any('Step: Inspect' in m for m in messages)
     assert 'RUN [2] Inspect:\nsudo stat /export' in messages
-    assert 'EXIT [2]: 0' in messages
+    assert not any(m.startswith('EXIT [') for m in messages)
 
 
 def test_quiet_plan_unchecked_nonzero_reports_observation(
@@ -1802,5 +1802,42 @@ def test_quiet_plan_unchecked_nonzero_reports_observation(
     with mgr.step('Inspect mount'):
         result = mgr.run(['findmnt', '/export'], role='read', check=False)
     assert result.code == 1
-    assert messages == ['EXIT [1] Inspect mount: 1 (unchecked)\nfindmnt /export']
+    assert messages == ['Check [1] returned nonzero: Inspect mount\nfindmnt /export']
     assert mgr.mutation_generation == 0
+
+
+@pytest.mark.parametrize('debug', [False, True])
+@pytest.mark.parametrize('role', ['read', 'modify'])
+def test_plan_result_reports_nonzero_without_promising_retry(
+    monkeypatch: MonkeyPatch, debug: bool, role: CommandRole,
+) -> None:
+    levels = ('info', 'warning', 'error', 'debug') if debug else ('info', 'warning', 'error')
+    messages = capture_logs(monkeypatch, 'aivm.commands.log', levels=levels)
+    calls: list[list[str]] = []
+
+    def fake_run(cmd: list[str], **kwargs: Any) -> FakeProc:
+        calls.append(cmd)
+        return FakeProc(7)
+
+    patch_command_runtime(monkeypatch, fake_run)
+    mgr = CommandManager(yes=True)
+    with mgr.step('Inspect remote'):
+        result = mgr.run(['ssh', 'vm', 'test -d /export'], role=role,
+                         check=False, summary='Inspect remote path')
+    assert result.code == 7
+    assert len(calls) == 1
+    label = 'Check' if role == 'read' else 'Command'
+    assert f'{label} [1] returned nonzero: Inspect remote path' in messages
+    assert ('EXIT [1]: 7' in messages) == debug
+    assert not any('retry' in m.lower() for m in messages)
+
+
+def test_visible_plan_signal_reports_termination(monkeypatch: MonkeyPatch) -> None:
+    messages = capture_logs(monkeypatch, 'aivm.commands.log')
+    patch_command_runtime(monkeypatch, lambda *a, **kw: FakeProc(-9))
+    mgr = CommandManager(yes=True)
+    with mgr.step('Inspect remote'):
+        result = mgr.run(['ssh', 'vm', 'true'], role='read', check=False)
+    assert result.code == -9
+    assert 'Command terminated by signal 9:\nssh vm true' in messages
+    assert not any(m.startswith('EXIT [') for m in messages)
