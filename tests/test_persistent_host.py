@@ -1566,6 +1566,71 @@ def test_persistent_host_replay_can_scope_foreground_reconcile(
     assert '--prune-stale' not in replay_cmd
 
 
+@pytest.mark.parametrize('foreground_token', ['', 'primary', 'unknown'])
+def test_foreground_replay_summarizes_only_known_unrelated_sources(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, foreground_token: str,
+) -> None:
+    """The exact same replay and result remain visible as structured evidence."""
+    from aivm.attachments.persistent import host_bind
+    from aivm.persistent_replay import PERSISTENT_ATTACHMENT_HOST_REPLAY_BIN
+
+    cfg = AgentVMConfig()
+    cfg.vm.name = 'vm-diagnostics'
+    cfg_path = tmp_path / 'store with spaces.toml'
+    entries = [
+        _persistent_entry(
+            tmp_path / token, vm_name=cfg.vm.name,
+            guest_dst=f'/workspace/{token}', tag=token,
+        )
+        for token in ['primary', 'other-a', 'other-b']
+    ]
+    save_store(Store(attachments=entries), cfg_path)
+    unavailable = tuple(
+        (att.tag, att.host_path, 'identity changed') for att in entries
+    ) + (('unexpected-token', '/unexpected', 'unexpected source'),)
+    stderr = '\n'.join(
+        'AIVM_PERSISTENT_SOURCE_UNAVAILABLE ' + json.dumps({
+            'token': token, 'source_dir': path, 'detail': detail,
+        })
+        for token, path, detail in unavailable
+    )
+    approved = tmp_path / 'approved.json'
+    monkeypatch.setattr(persistent_manifest, '_sync_persistent_host_replay_manifest', lambda *a, **k: approved)
+    monkeypatch.setattr(host_bind, '_ensure_persistent_host_replay_helper', lambda **k: True)
+    activate_manager(monkeypatch)
+    rec = command_recorder(monkeypatch, {
+        (PERSISTENT_ATTACHMENT_HOST_REPLAY_BIN,): FakeProc(returncode=3, stderr=stderr),
+    })
+    # Capture both severity classes separately without replacing the manager.
+    warnings: list[str] = []
+    details: list[str] = []
+    from tests.helpers import FakeLog
+
+    class DiagnosticLog(FakeLog):
+        def debug(self, fmt: str = '', *args: Any, **kwargs: Any) -> None:
+            details.append(fmt.format(*args) if args else fmt)
+
+    monkeypatch.setattr(host_bind, 'log', DiagnosticLog(warnings, ('warning',)))
+    result = host_bind._reconcile_persistent_host_exports(
+        cfg, cfg_path, dry_run=False, foreground_token=foreground_token,
+    )
+    assert result.unavailable == unavailable
+    assert result.unavailable_tokens == {item[0] for item in unavailable}
+    cmd = rec.only(PERSISTENT_ATTACHMENT_HOST_REPLAY_BIN)
+    assert '--prune-stale' in cmd and '--only-guest-dst' not in cmd
+    assert any('token=primary' in msg for msg in warnings)
+    assert any('token=unexpected-token' in msg for msg in warnings)
+    if foreground_token == 'primary':
+        summary = [msg for msg in warnings if '2 unrelated persistent host export(s)' in msg]
+        assert len(summary) == 1
+        assert shlex.quote(str(cfg_path)) in summary[0]
+        assert not any('token=other-' in msg for msg in warnings)
+        assert sum('token=other-' in msg for msg in details) == 2
+    else:
+        assert sum('token=other-' in msg for msg in warnings) == 2
+        assert not any('unrelated persistent host export(s)' in msg for msg in warnings)
+
+
 def test_persistent_host_replay_manifest_still_updates_after_last_detach(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

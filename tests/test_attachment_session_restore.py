@@ -650,8 +650,11 @@ def test_restore_skips_unrestorable_entries_and_continues_past_failures(
     assert ('/workspace/shared', 'tag-shared') in mounted
     assert all(gd != '/workspace/shared-fail' for gd, _ in mounted)
     # Unrestorable entries were skipped with explanatory warnings.
-    assert any('host path is missing' in msg for msg in warnings)
-    assert any('host path is not a directory' in msg for msg in warnings)
+    skipped = [msg for msg in warnings if 'skipped 2 saved attachment(s)' in msg]
+    assert len(skipped) == 1
+    assert '1 unavailable host paths, 1 not directories' in skipped[0]
+    assert 'aivm list --section folders' in skipped[0]
+    assert not any('because host path' in msg for msg in warnings)
     # The failing remount was reported.
     assert any(
         'Could not remount saved attachment inside guest' in msg

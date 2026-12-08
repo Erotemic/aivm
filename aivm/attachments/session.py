@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import shlex
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -384,6 +385,8 @@ def _saved_vm_attachments(
     reg = load_store(cfg_path)
     attachments: list[ResolvedAttachment] = []
     seen_sources: set[str] = set()
+    missing = 0
+    not_directory = 0
     if primary_attachment is not None:
         primary_source = str(Path(primary_attachment.source_dir).resolve())
         attachments.append(primary_attachment)
@@ -411,14 +414,16 @@ def _saved_vm_attachments(
         if source_dir in seen_sources:
             continue
         if not host_src.exists():
-            log.warning(
-                'Skipping saved attachment for VM {} because host path is missing: {}',
+            missing += 1
+            log.debug(
+                'Skipping saved attachment for VM {} because host path is unavailable: {}',
                 cfg.vm.name,
                 host_src,
             )
             continue
         if not host_src.is_dir():
-            log.warning(
+            not_directory += 1
+            log.debug(
                 'Skipping saved attachment for VM {} because host path is not a directory: {}',
                 cfg.vm.name,
                 host_src,
@@ -434,6 +439,19 @@ def _saved_vm_attachments(
             )
         )
         seen_sources.add(source_dir)
+    if missing or not_directory:
+        log.warning(
+            'VM {}: skipped {} saved attachment(s) during restore '
+            '({} unavailable host paths, {} not directories). Review: {} '
+            '(full details at -vv).',
+            cfg.vm.name,
+            missing + not_directory,
+            missing,
+            not_directory,
+            shlex.join([
+                'aivm', 'list', '--section', 'folders', '--config', str(cfg_path),
+            ]),
+        )
     return attachments
 
 
@@ -828,7 +846,8 @@ def _reconcile_attached_vm(
                         _ensure_persistent_root_parent_dir(cfg, dry_run=False)
                         if config_store_path is not None:
                             export_result = _reconcile_persistent_host_exports(
-                                cfg, config_store_path, dry_run=False
+                                cfg, config_store_path, dry_run=False,
+                                foreground_token=attachment.tag,
                             )
                             for record in export_result.records:
                                 if (

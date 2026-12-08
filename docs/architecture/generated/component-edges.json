@@ -465,6 +465,12 @@
           "path": "aivm/attachments/guest.py"
         },
         {
+          "imported": "aivm.fs_identity",
+          "importer": "aivm.attachments.health",
+          "occurrences": 1,
+          "path": "aivm/attachments/health.py"
+        },
+        {
           "imported": "aivm.vm.paths",
           "importer": "aivm.attachments.persistent",
           "occurrences": 1,
@@ -630,6 +636,12 @@
       "classification": "accepted",
       "from": "attachments",
       "imports": [
+        {
+          "imported": "aivm.config_store",
+          "importer": "aivm.attachments.health",
+          "occurrences": 1,
+          "path": "aivm/attachments/health.py"
+        },
         {
           "imported": "aivm.config_store",
           "importer": "aivm.attachments.ownership",
@@ -815,6 +827,12 @@
           "importer": "aivm.cli.config.paths",
           "occurrences": 1,
           "path": "aivm/cli/config/paths.py"
+        },
+        {
+          "imported": "aivm.attachments.health",
+          "importer": "aivm.cli.main",
+          "occurrences": 1,
+          "path": "aivm/cli/main.py"
         },
         {
           "imported": "aivm.attachments.ownership",
@@ -4128,6 +4146,12 @@
       "classification": "accepted",
       "from": "orchestration",
       "imports": [
+        {
+          "imported": "aivm.attachments.health",
+          "importer": "aivm.status",
+          "occurrences": 1,
+          "path": "aivm/status.py"
+        },
         {
           "imported": "aivm.attachments.ownership",
           "importer": "aivm.status",

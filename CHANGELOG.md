@@ -25,6 +25,15 @@ We aim to adhere to [semantic versioning](https://semver.org/spec/v2.0.0.html).
   visibility policy. Dry-run previews also include commands appended after an
   earlier preview.
 
+### Attachment source inventory and diagnostics
+* Show saved lifecycle state and current host-source observations in the
+  folder inventory, distinguishing persistent identity drift, missing paths,
+  and inconclusive inspection from a matching source pin. Never infer guest
+  mount health from a host-source check.
+* Summarize unrelated degraded host replay diagnostics during foreground VM
+  startup and skipped restore paths, retaining per-path detail at -vv and
+  individual diagnostics for requested attachments and explicit maintenance.
+
 ### Persistent attachment relocation and detach recovery
 * Scope persistent detach to its own host export and guest mount; unrelated
   stale sources or pending detaches no longer trigger global reconciliation.

@@ -332,6 +332,21 @@ Inspect and list resources
    aivm list --section networks
    aivm list --section folders
 
+The folder inventory shows the saved attachment state and a current,
+non-privileged host-source observation. For a persistent attachment,
+``host_source=pin-matches`` means that the saved directory still has its
+approved device/inode identity; it does not prove that an export or guest
+mount is present. ``identity-changed``, ``missing``, ``invalid-path`` and
+``unpinned`` identify sources needing review. ``unverified`` means the
+invoking user could not inspect the path (for example, another user's
+private directory). Git clones and inactive records are not probed.
+
+On foreground VM startup, unrelated degraded host replay diagnostics and
+missing saved restore paths are summarized; ``-vv`` retains each detailed
+warning. Requested attachment failures and explicit maintenance replay
+retain their individual diagnostics. Inspect the folder inventory before
+explicitly reauthorizing a source; observations never change identity pins.
+
 Manage config store
 -------------------
 
