@@ -373,6 +373,10 @@ class VMListCLI(_BaseCommand):
         'vms',
         help='One of: all, vms, networks, folders (default: vms).',
     )
+    json: bool = kwconf.Flag(
+        False,
+        help='Emit machine-readable JSON instead of the human-readable report.',
+    )
 
     @classmethod
     def main(cls, argv: bool = True, **kwargs: Any) -> int:
@@ -380,7 +384,10 @@ class VMListCLI(_BaseCommand):
         from .main import ListCLI
 
         return ListCLI.main(
-            argv=False, section=args.section, config=args.config
+            argv=False,
+            section=args.section,
+            config=args.config,
+            json=args.json,
         )
 
 
