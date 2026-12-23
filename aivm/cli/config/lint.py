@@ -23,8 +23,7 @@ from ...config_store import (
     AttachmentEntry,
     CredentialEntry,
     PrincipalEntry,
-    inspect_config_document,
-    split_source_paths,
+    diagnose_config_document,
 )
 from ...credentials.schema import (
     VALID_CREDENTIAL_ACCESS,
@@ -53,31 +52,22 @@ class ConfigLintCLI(_BaseCommand):
     def main(cls, argv: bool = True, **kwargs: Any) -> int:
         args = cls.cli(argv=argv, data=kwargs)
         path = cfg_path(args.config)
-        try:
-            loaded = inspect_config_document(path)
-        except GuestToolConfigError:
-            # A broken [tools] value stops the store parser before lint gets
-            # a chance to run. Reporting exactly this kind of problem is
-            # lint's job, so fall back to the raw source text; the finding
-            # itself comes from _lint_store_text's tools checks below.
-            sources = split_source_paths(path)
-            layout = (
-                'split'
-                if any(src.role != 'root' for src in sources)
-                else 'monolith'
-            )
-            source_text = '\n'.join(
-                src.path.read_text(encoding='utf-8') for src in sources
-            )
-        else:
-            sources = loaded.sources
-            layout = loaded.layout
-            source_text = loaded.source_text
-        if not sources:
+        loaded = diagnose_config_document(path, read_only=True)
+        if not loaded.sources:
             print(f'Config store not found: {path}', file=sys.stderr)
             return 2
-        problems = _lint_store_text(source_text)
-        label = path if layout != 'split' else f'{path.parent} (split layout)'
+        try:
+            problems = _lint_store_text(loaded.source_text)
+        except tomllib.TOMLDecodeError:
+            problems = []
+        # The loader's reasons come first: they name the file and are what
+        # stops every other command, so a store that cannot load never passes.
+        problems = [*(str(item) for item in loaded.problems), *problems]
+        label = (
+            path
+            if loaded.layout != 'split'
+            else f'{path.parent} (split layout)'
+        )
         if not problems:
             print(f'✅ Config lint passed: {label}')
             return 0

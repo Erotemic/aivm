@@ -11,13 +11,14 @@ import kwconf
 
 from ...config import dump_toml
 from ...config_store import (
+    diagnose_config_document,
     format_existing_config,
-    inspect_config_document,
 )
 from ...scoped_store import resolve_store_scope
 from ...services import cfg_path, load_cfg_with_path
 from ...terminal import highlight_code
 from .._common import _BaseCommand
+from .editor import print_config_problems
 
 
 class ConfigShowCLI(_BaseCommand):
@@ -47,7 +48,7 @@ class ConfigShowCLI(_BaseCommand):
         args = cls.cli(argv=argv, data=kwargs)
         scope = resolve_store_scope(args.config)
         path = scope.store_path
-        loaded = inspect_config_document(path)
+        loaded = diagnose_config_document(path, read_only=True)
         if not loaded.sources:
             command = 'aivm config init'
             if args.config:
@@ -76,6 +77,7 @@ class ConfigShowCLI(_BaseCommand):
             )
         else:
             toml_text = loaded.source_text
+        print_config_problems(loaded.problems)
         text = highlight_code(toml_text, lexer_name='toml')
         print(text, end='')
         return 0

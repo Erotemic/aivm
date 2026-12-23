@@ -1729,6 +1729,12 @@
           "path": "aivm/cli/vm_cache.py"
         },
         {
+          "imported": "aivm.scoped_store",
+          "importer": "aivm.cli.vm_config",
+          "occurrences": 1,
+          "path": "aivm/cli/vm_config.py"
+        },
+        {
           "imported": "aivm.runtime",
           "importer": "aivm.cli.vm_connect",
           "occurrences": 1,
@@ -1855,6 +1861,12 @@
           "importer": "aivm.cli.config.edit",
           "occurrences": 1,
           "path": "aivm/cli/config/edit.py"
+        },
+        {
+          "imported": "aivm.config_store",
+          "importer": "aivm.cli.config.editor",
+          "occurrences": 1,
+          "path": "aivm/cli/config/editor.py"
         },
         {
           "imported": "aivm.config_store",
@@ -3884,6 +3896,12 @@
         },
         {
           "imported": "aivm.machine_store",
+          "importer": "aivm.vm.rename",
+          "occurrences": 1,
+          "path": "aivm/vm/rename.py"
+        },
+        {
+          "imported": "aivm.profile_store",
           "importer": "aivm.vm.rename",
           "occurrences": 1,
           "path": "aivm/vm/rename.py"

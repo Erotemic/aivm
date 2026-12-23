@@ -21,7 +21,7 @@ from ..access_control import TRUST_MODE
 from ..attachments.health import inspect_attachment_source
 from ..attachments.ownership import attachment_owner_label
 from ..commands import CommandManager
-from ..config_store import load_store
+from ..config_store import InvalidConfigError, load_store
 from ..errors import AIVMError, NoVMContextError
 from ..services import cfg_path, load_cfg_with_path, resolve_cfg_for_code
 from ..status import (
@@ -235,6 +235,11 @@ class StatusCLI(_BaseCommand):
                     vm_opt=args.vm,
                     host_src=Path.cwd(),
                 )
+        except InvalidConfigError:
+            # Host checks and the healthy fragments are still worth showing,
+            # but this must not look like a working setup.
+            print(render_global_status(cfg_path(args.config)))
+            return 2
         except NoVMContextError as ex:
             # Only "this store names no single VM" earns the global fallback.
             # AIVMError subclasses RuntimeError, so catching RuntimeError here

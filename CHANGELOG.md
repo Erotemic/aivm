@@ -4,6 +4,21 @@ We aim to adhere to [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ## Version 0.6.3 - Unreleased
 
+### Invalid config recovery
+* Keep `aivm config edit|paths|show|lint`, `aivm vm edit` and `aivm status`
+  working when a store file is invalid. They name the bad file, still show the
+  healthy ones, and `status` and `lint` exit nonzero. Commands that act on a VM
+  still refuse an invalid store, now with a message instead of a traceback.
+* Validate after `aivm config edit` and `aivm vm edit`: report a bad edit at
+  once and offer to edit again, revert, or keep it. Changing a VM's `name` this
+  way is reported too, with the `aivm vm rename` command to use instead.
+* Never save a partially loaded store, which would delete the skipped files.
+* Fix `aivm vm rename`: rename the disk and seed files that the domain XML is
+  repointed at; refuse up front while the VM has repository credentials, rather
+  than failing after the disk and domain moved; restore the domain name when a
+  later domain step fails; use sudo for storage the caller cannot write; and
+  update the caller's active VM.
+
 ### Command effect classification
 * Resolve command roles at request creation. Tolerating a nonzero exit is
   never evidence that a privileged command is read-only; unknown effects

@@ -23,14 +23,27 @@ from pathlib import Path
 
 from ..commands import CommandManager
 from ..config import AgentVMConfig
-from ..config_store import Store, load_store
+from ..config_store import (
+    AgentCredentialEntry,
+    CredentialEntry,
+    Store,
+    load_store,
+    parse_store_toml,
+    render_split_fragments,
+)
 from ..enrollment import bootstrap_identity_paths
 from ..errors import AIVMError
 from ..machine_store import machine_store_layout
-from ..privilege import virsh_needs_sudo
+from ..privilege import path_needs_sudo, virsh_needs_sudo
+from ..profile_store import save_user_profile
 from ..runtime import virsh_cmd
-from ..scoped_store import StoreScope, save_scope_store
+from ..scoped_store import (
+    StoreScope,
+    load_scope_profile,
+    save_scope_store,
+)
 from .domain import _get_vm_state, vm_exists
+from .host_access import _sudo_path_exists, _undetermined_existence_error
 from .paths import _paths
 
 #: Libvirt accepts a wide range of domain names, but the name is also used as
@@ -102,7 +115,20 @@ def _rename_targets(
     layout = machine_store_layout()
     old_boot = bootstrap_identity_paths(cfg.vm.name, layout=layout)
     new_boot = bootstrap_identity_paths(new_name, layout=layout)
+    old_name = cfg.vm.name
     return [
+        # Files named after the VM move first, while their directory still
+        # has its old name.
+        (
+            old_paths['img_dir'] / f'{old_name}.qcow2',
+            old_paths['img_dir'] / f'{new_name}.qcow2',
+            'VM disk',
+        ),
+        (
+            old_paths['ci_dir'] / f'{old_name}-seed.iso',
+            old_paths['ci_dir'] / f'{new_name}-seed.iso',
+            'cloud-init seed',
+        ),
         (
             old_paths['base_dir'],
             new_paths['base_dir'],
@@ -152,6 +178,30 @@ def preflight_rename(
         raise VMRenameError(
             f'A libvirt domain named {new_name!r} already exists.'
         )
+    credentials: list[CredentialEntry | AgentCredentialEntry] = [
+        *(item for item in reg.credentials if item.vm_name == old_name),
+        *(item for item in reg.agent_credentials if item.vm_name == old_name),
+    ]
+    if credentials:
+        listing = ', '.join(
+            f'{item.provider_host}/{item.owner}/{item.repository} ({item.id})'
+            for item in credentials
+        )
+        raise VMRenameError(
+            f'VM {old_name!r} has repository credentials whose ids and key '
+            f'paths are derived from its name: {listing}. Start it, revoke '
+            'them with `aivm vm creds revoke`, then rename and add them '
+            'again.'
+        )
+    # The store is saved after the disk and domain have moved, so prove now
+    # that the result will be accepted.
+    parse_store_toml(
+        '\n'.join(
+            render_split_fragments(
+                _renamed_store(reg, old_name, new_name)
+            ).values()
+        )
+    )
     blocking = _persistent_replay_artifacts(cfg)
     if blocking:
         raise VMRenameError(
@@ -162,11 +212,11 @@ def preflight_rename(
             'manifest and unit are removed, then rename and reattach.'
         )
     for source, destination, label in _rename_targets(cfg, new_name):
-        if destination.exists():
+        if _exists(destination, label):
             raise VMRenameError(
                 f'Rename destination for {label} already exists: {destination}'
             )
-        if source.exists() and source.is_symlink():
+        if _exists(source, label) and source.is_symlink():
             raise VMRenameError(
                 f'Refusing to rename symlinked {label}: {source}'
             )
@@ -230,7 +280,7 @@ def _move(
     the machine-store artifacts are root-owned -- the bootstrap directory is
     ``root:<group> 0750`` and the caller is an ordinary group member.
     """
-    if not source.exists():
+    if not _exists(source, label):
         return False
     destination.parent.mkdir(parents=True, exist_ok=True)
     mgr.run(
@@ -245,13 +295,21 @@ def _move(
     return True
 
 
+def _exists(path: Path, label: str) -> bool:
+    """Return whether ``path`` exists, refusing to guess when it is hidden."""
+    found = _sudo_path_exists(path)
+    if found is None:
+        raise _undetermined_existence_error(path, label)
+    return found
+
+
 def _needs_root(path: Path) -> bool:
-    """True when the artifact lives in the root-owned machine store."""
+    """True when the caller cannot move the artifact without root."""
     layout = machine_store_layout()
     try:
         path.resolve().relative_to(layout.root.resolve())
     except ValueError:
-        return False
+        return path_needs_sudo(path.parent)
     return True
 
 
@@ -282,7 +340,7 @@ def rename_managed_vm(
     if dry_run:
         print(f'DRYRUN: rename VM {old_name} -> {new_name}')
         for source, destination, label in targets:
-            if source.exists():
+            if _exists(source, label):
                 print(f'DRYRUN: move {label}: {source} -> {destination}')
         rename_request.preview()
         print(f'DRYRUN: repoint domain XML storage paths at {new_name}')
@@ -325,6 +383,7 @@ def rename_managed_vm(
                     rename_request.submit()
                     _repoint_domain_paths(mgr, cfg, new_name)
         except Exception:
+            _undo_domain_rename(mgr, old_name, new_name)
             _undo_moves(mgr, moved)
             raise
 
@@ -339,6 +398,11 @@ def rename_managed_vm(
             'credential, and principal records.'
         ),
     )
+    if scope.is_machine and scope.profile_path is not None:
+        profile = load_scope_profile(scope)
+        if profile.active_vm == old_name:
+            profile.active_vm = new_name
+            save_user_profile(profile, scope.profile_path)
     print(
         f'Renamed VM {old_name} -> {new_name}.\n'
         f"The guest's own hostname is still {old_name!r}. AIVM does not "
@@ -347,6 +411,27 @@ def rename_managed_vm(
         f'match:\n    aivm vm ssh --vm {new_name} -- '
         f'sudo hostnamectl set-hostname {new_name}'
     )
+
+
+def _undo_domain_rename(
+    mgr: CommandManager, old_name: str, new_name: str
+) -> None:
+    """Restore the domain name when a step after ``domrename`` failed."""
+    code, _state, _err = _get_vm_state(new_name)
+    if code != 0:
+        return
+    with mgr.attempt(
+        'Restore the libvirt domain name after a failed rename',
+        catch=Exception,
+    ):
+        mgr.run(
+            virsh_cmd('domrename', new_name, old_name),
+            sudo=virsh_needs_sudo(),
+            role='modify',
+            check=True,
+            capture=True,
+            summary=f'Rename libvirt domain {new_name} back to {old_name}',
+        )
 
 
 def _undo_moves(
@@ -399,10 +484,12 @@ def _repoint_domain_paths(
         current = disk.get('file') or ''
         if current.startswith(old_base):
             updated = current.replace(old_base, new_base, 1)
-            # The disk file itself is named after the VM, not only its
-            # directory.
+            # The disk and seed files themselves are named after the VM, not
+            # only their directory.
             updated = updated.replace(
                 f'/{cfg.vm.name}.qcow2', f'/{new_name}.qcow2'
+            ).replace(
+                f'/{cfg.vm.name}-seed.iso', f'/{new_name}-seed.iso'
             )
             disk.set('file', updated)
             touched += 1

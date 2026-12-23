@@ -160,6 +160,12 @@ a running VM, a name already taken by another VM or libvirt domain, live bind
 mounts under the storage tree, or installed root-owned persistent host-bind
 replay artifacts (whose manifest filename and systemd unit both embed the VM
 name). Detach persistent attachments first, rename, then reattach.
+It also refuses while the VM has repository credentials, whose ids and key
+paths are derived from the VM name. Revoke them while the VM is running, then
+add them again after the rename.
+
+Do not rename a VM by changing ``name`` with ``aivm config edit``: that leaves
+the domain, disk, and credentials under the old name.
 
 The guest's *own* hostname is not changed. AIVM only sets it through
 cloud-init's ``local-hostname`` on first boot and does not manage it
@@ -358,6 +364,11 @@ Manage config store
    aivm config lint      # flag unknown/unused keys and sections
    aivm config format    # rewrite into the canonical split-file layout
    aivm config paths     # show config, data, and libvirt-related paths
+
+``aivm config edit`` checks the store when the editor closes and offers to
+edit again, revert, or keep a bad edit. If a store file is invalid, commands
+that act on a VM refuse to run, but the commands above that inspect or edit the
+store, and ``aivm status``, keep working and name the file to fix.
 
 Reconcile VM drift
 ------------------

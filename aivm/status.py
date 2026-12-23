@@ -20,6 +20,8 @@ from .commands import CommandManager
 from .config import AgentVMConfig
 from .config_store import (
     AttachmentEntry,
+    InvalidConfigError,
+    diagnose_config_document,
     find_principals_for_vm,
     load_store,
 )
@@ -1075,8 +1077,21 @@ def render_global_status(store_cfg_path: Path) -> str:
     env = probe_runtime_environment()
     lines.append(status_line(env.ok, 'Runtime environment', env.detail))
 
-    reg = load_store(store_cfg_path)
-    lines.append(status_line(True, 'Config store', str(store_cfg_path)))
+    invalid = False
+    try:
+        reg = load_store(store_cfg_path)
+        lines.append(status_line(True, 'Config store', str(store_cfg_path)))
+    except InvalidConfigError as ex:
+        invalid = True
+        reg = diagnose_config_document(store_cfg_path).store
+        lines.append(
+            status_line(False, 'Config store', f'{store_cfg_path} is invalid')
+        )
+        lines.extend(f'  - {item}' for item in ex.problems)
+        lines.append(
+            f'  VM commands are unavailable until this is fixed. '
+            f'{ex.repair_hint}'
+        )
     if reg.store_kind == 'machine':
         active_identities = sum(
             1 for item in reg.principals if item.state in {'active', 'legacy'}
@@ -1118,6 +1133,9 @@ def render_global_status(store_cfg_path: Path) -> str:
                 f'state={item.state} {inspect_attachment_source(item).describe()}'
             )
 
+    if invalid:
+        lines.append('- Resources in invalid files are not listed.')
+        return '\n'.join(lines)
     lines.append('')
     lines.append('ℹ️ No VM context resolved for this directory.')
     lines.append(

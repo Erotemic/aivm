@@ -57,6 +57,56 @@ class ConcurrentStoreUpdateError(AIVMError):
     """
 
 
+@dataclass(frozen=True)
+class ConfigProblem:
+    """One reason the config store could not be used."""
+
+    path: Path | None
+    message: str
+
+    def __str__(self) -> str:
+        return f'{self.path}: {self.message}' if self.path else self.message
+
+
+class InvalidConfigError(AIVMError, ValueError):
+    """Raised when store files are readable but their content is not valid.
+
+    An :class:`AIVMError` because a hand-edited file is an expected failure
+    that deserves a message rather than a traceback, and a :class:`ValueError`
+    for callers that catch the parser's historical type.
+    """
+
+    def __init__(self, root: Path, problems: list[ConfigProblem]) -> None:
+        self.root = root
+        self.problems = problems
+        details = '\n'.join(f'  - {item}' for item in problems)
+        super().__init__(
+            f'The AIVM config store at {root} is invalid:\n{details}\n'
+            f'{self.repair_hint}'
+        )
+
+    @property
+    def repair_hint(self) -> str:
+        """Name the command that opens the first invalid file."""
+        path = self.problems[0].path
+        target = ''
+        if path is not None and path.parent == self.root.parent / 'vms':
+            target = f' vm {path.stem}'
+        elif path is not None and path.name in {
+            'defaults.toml',
+            'networks.toml',
+        }:
+            target = f' {path.stem}'
+        return (
+            f'Fix it with `aivm config edit{target}` (or any editor), then '
+            'check it with `aivm config lint`.'
+        )
+
+
+# What the parser raises for bad content, as opposed to an unreadable file.
+_CONTENT_ERRORS = (ValueError, TypeError, KeyError, AttributeError)
+
+
 def _resolve_io_policy(
     root: Path, io_policy: StoreFilesystemPolicy | None
 ) -> StoreFilesystemPolicy | None:
@@ -174,6 +224,11 @@ def _mark_loaded_store(reg: Store, root: Path) -> None:
 
 
 def _check_store_revision(reg: Store, root: Path) -> None:
+    if reg._incomplete:
+        raise AIVMError(
+            f'Refusing to save an incomplete view of the config store {root}: '
+            'invalid fragments were left out and would be deleted.'
+        )
     if reg._source_path != str(root) or not reg._source_fingerprint:
         return
     current = _store_fingerprint(root)
@@ -298,6 +353,7 @@ class LoadedStore:
     source_text: str = ''
     vm_sources: dict[str, Path] = field(default_factory=dict)
     network_sources: dict[str, Path] = field(default_factory=dict)
+    problems: list[ConfigProblem] = field(default_factory=list)
 
 
 def config_dir_from_path(path: Path | None = None) -> Path:
@@ -342,10 +398,12 @@ def is_split_layout(path: Path | None = None) -> bool:
     return any(src.role != 'root' for src in sources)
 
 
-def _concat_sources(sources: Iterable[ConfigSource]) -> str:
+def _concat_sources(
+    sources: Iterable[ConfigSource], *, errors: str = 'strict'
+) -> str:
     parts: list[str] = []
     for src in sources:
-        text = src.path.read_text(encoding='utf-8')
+        text = src.path.read_text(encoding='utf-8', errors=errors)
         parts.append(
             f'\n# --- aivm config source: {src.path} ({src.role}) ---\n'
         )
@@ -409,9 +467,23 @@ def _load_config_document_unlocked(
         logger.trace('Finish load config document: no sources, default store')
         return LoadedStore(store=Store(), sources=[], layout='missing')
 
-    layout = (
-        'split' if any(src.role != 'root' for src in sources) else 'monolith'
+    try:
+        loaded = _parse_sources(sources)
+    except _CONTENT_ERRORS as ex:
+        raise InvalidConfigError(fpath, _find_problems(sources, ex)) from ex
+    logger.trace(
+        'Finish load config document layout={} sources={}',
+        loaded.layout,
+        len(sources),
     )
+    return loaded
+
+
+def _layout_of(sources: list[ConfigSource]) -> str:
+    return 'split' if any(src.role != 'root' for src in sources) else 'monolith'
+
+
+def _parse_sources(sources: list[ConfigSource]) -> LoadedStore:
     vm_sources: dict[str, Path] = {}
     network_sources: dict[str, Path] = {}
     texts: list[str] = []
@@ -426,19 +498,76 @@ def _load_config_document_unlocked(
         texts.append(text)
 
     source_text = _concat_sources(sources)
-    reg = parse_store_toml(source_text)
-    logger.trace(
-        'Finish load config document layout={} sources={}',
-        layout,
-        len(sources),
-    )
     return LoadedStore(
-        store=reg,
+        store=parse_store_toml(source_text),
         sources=sources,
-        layout=layout,
+        layout=_layout_of(sources),
         source_text=source_text,
         vm_sources=vm_sources,
         network_sources=network_sources,
+    )
+
+
+def _find_problems(
+    sources: list[ConfigSource], cause: Exception
+) -> list[ConfigProblem]:
+    """Attribute a failed load to the files that are invalid on their own."""
+    problems: list[ConfigProblem] = []
+    for src in sources:
+        names: list[str] = []
+        try:
+            text = src.path.read_text(encoding='utf-8')
+            names, _ = _raw_names_from_text(text)
+            parse_store_toml(text)
+        except _CONTENT_ERRORS as ex:
+            message = str(ex)
+            if src.role == 'vm' and names and src.path.stem not in names:
+                message += (
+                    f' If this VM was renamed by editing its `name`, put '
+                    f'{src.path.stem!r} back and use `aivm vm rename`.'
+                )
+            problems.append(ConfigProblem(src.path, message))
+    # Each file may be valid alone while they conflict, e.g. a duplicate VM.
+    return problems or [ConfigProblem(None, str(cause))]
+
+
+def _load_valid_fragments(
+    root: Path, problems: list[ConfigProblem]
+) -> LoadedStore:
+    """Load what is usable from an invalid store, leaving bad files out."""
+    sources = split_source_paths(root)
+    bad = {item.path for item in problems}
+    store = Store()
+    if None not in bad:
+        try:
+            store = _parse_sources(
+                [src for src in sources if src.path not in bad]
+            ).store
+        except _CONTENT_ERRORS as ex:
+            problems = [*problems, ConfigProblem(None, str(ex))]
+    store._incomplete = True
+    vm_sources: dict[str, Path] = {}
+    network_sources: dict[str, Path] = {}
+    for src in sources:
+        # Names are often still readable in a file the parser rejects.
+        try:
+            vm_names, net_names = _raw_names_from_text(
+                src.path.read_text(encoding='utf-8')
+            )
+        except _CONTENT_ERRORS:
+            continue
+        for name in vm_names:
+            vm_sources.setdefault(name, src.path)
+        for name in net_names:
+            network_sources.setdefault(name, src.path)
+    return LoadedStore(
+        store=store,
+        sources=sources,
+        layout=_layout_of(sources),
+        source_text=_concat_sources(sources, errors='replace'),
+        vm_sources=vm_sources,
+        network_sources=network_sources,
+        problems=problems,
     )
 
 
@@ -488,6 +617,25 @@ def inspect_config_document(path: Path) -> LoadedStore:
             'retrying the preview.'
         )
     return _load_config_document_unlocked(root)
+
+
+def diagnose_config_document(
+    path: Path, *, read_only: bool = False
+) -> LoadedStore:
+    """Load a document for inspection or repair even when it is invalid.
+
+    Commands that explain or fix the store must keep working when it is
+    broken. Invalid files are left out of ``store`` and described in
+    ``problems``; the result can never be saved. Anything that acts on a VM
+    must use the strict loaders instead.
+    """
+    root = path.expanduser().resolve()
+    try:
+        if read_only:
+            return inspect_config_document(root)
+        return load_config_document(root)
+    except InvalidConfigError as ex:
+        return _load_valid_fragments(root, ex.problems)
 
 
 def inspect_store_for_preview(path: Path) -> Store:

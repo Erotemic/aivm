@@ -8,7 +8,9 @@ import pytest
 from pytest import MonkeyPatch
 
 from aivm.config import AgentVMConfig
-from aivm.config_store import load_store
+from aivm.config_store import CredentialEntry, load_store, save_store
+from aivm.credentials.models import GitRepository
+from aivm.credentials.validation import credential_id
 from aivm.scoped_store import StoreScope, resolve_store_scope
 from aivm.services import load_cfg
 from aivm.vm.rename import (
@@ -177,8 +179,86 @@ def test_rename_moves_the_storage_tree(
 
     rename_managed_vm(scope, cfg, cfg_path, 'renamed-vm')
 
-    moves = [cmd for cmd in rec.normalized if cmd and cmd[0] == 'mv']
-    assert any(str(base) in ' '.join(cmd) for cmd in moves)
+    images = base / 'images'
+    moves = [cmd[-2:] for cmd in rec.normalized if cmd and cmd[0] == 'mv']
+    # The domain XML is repointed at the new disk filename, so the file has
+    # to be renamed as well as its directory.
+    assert moves == [
+        [str(images / 'test-vm.qcow2'), str(images / 'renamed-vm.qcow2')],
+        [str(base), str(base.with_name('renamed-vm'))],
+    ]
+
+
+def test_rename_refuses_while_credentials_exist(
+    monkeypatch: MonkeyPatch, cfg_path: Path
+) -> None:
+    """Credential ids hash the VM name, so the renamed store cannot load.
+
+    This used to surface when saving, after the disk and domain had moved.
+    """
+    activate_manager(monkeypatch, yes=True)
+    rec = command_recorder(
+        monkeypatch,
+        _shutoff_routes('test-vm', 'renamed-vm'),
+        default=FakeProc(0, '', ''),
+    )
+    reg = load_store(cfg_path)
+    reg.credentials.append(
+        CredentialEntry(
+            id=credential_id(
+                'test-vm', GitRepository('github.com', 'Kitware', 'kwimage').canonical
+            ),
+            vm_name='test-vm',
+            owner='Kitware',
+            repository='kwimage',
+            provider_key_title='title',
+            key_fingerprint='SHA256:abc',
+            state='active',
+        )
+    )
+    save_store(reg, cfg_path)
+    scope, cfg = _scope_and_cfg(cfg_path)
+
+    with pytest.raises(VMRenameError, match='aivm vm creds revoke'):
+        rename_managed_vm(scope, cfg, cfg_path, 'renamed-vm')
+
+    ran = [' '.join(cmd) for cmd in rec.normalized]
+    assert not [cmd for cmd in ran if 'domrename' in cmd or cmd[:3] == 'mv ']
+
+
+def test_failed_redefinition_restores_the_domain_name(
+    monkeypatch: MonkeyPatch, cfg_path: Path
+) -> None:
+    activate_manager(monkeypatch, yes=True)
+    scope, cfg = _scope_and_cfg(cfg_path)
+    base = Path(cfg.paths.base_dir) / 'test-vm'
+    xml = (
+        f'<domain><devices><disk><source file="{base}/images/test-vm.qcow2"/>'
+        '</disk></devices></domain>'
+    )
+    renamed: list[bool] = []
+
+    def domstate(*args: object, **kwargs: object) -> FakeProc:
+        return FakeProc(0, 'shut off\n', '') if renamed else FakeProc(1, '', '')
+
+    def domrename(*args: object, **kwargs: object) -> FakeProc:
+        renamed.append(True)
+        return FakeProc(0, '', '')
+
+    routes = dict(_shutoff_routes('test-vm', 'renamed-vm'))
+    routes[('virsh', 'domstate', 'renamed-vm')] = domstate
+    routes[('virsh', 'domrename', 'test-vm', 'renamed-vm')] = domrename
+    routes[('virsh', 'dumpxml', 'renamed-vm')] = FakeProc(0, xml, '')
+    routes[('virsh', 'define')] = FakeProc(1, '', 'define failed')
+    rec = command_recorder(monkeypatch, routes, default=FakeProc(0, '', ''))
+
+    with pytest.raises(Exception, match='define'):
+        rename_managed_vm(scope, cfg, cfg_path, 'renamed-vm')
+
+    assert any(
+        cmd[-3:] == ['domrename', 'renamed-vm', 'test-vm']
+        for cmd in rec.normalized
+    )
 
 
 def test_domain_xml_storage_paths_follow_the_rename(

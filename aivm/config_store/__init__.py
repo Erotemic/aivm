@@ -3,8 +3,11 @@
 from .fs_policy import StoreFilesystemPolicy
 from .io import (
     ConcurrentStoreUpdateError,
+    ConfigProblem,
     ConfigSource,
+    InvalidConfigError,
     LoadedStore,
+    diagnose_config_document,
     format_existing_config,
     inspect_config_document,
     inspect_store_for_preview,
@@ -85,7 +88,10 @@ __all__ = [
     'is_split_layout',
     'LoadedStore',
     'ConcurrentStoreUpdateError',
+    'ConfigProblem',
     'ConfigSource',
+    'InvalidConfigError',
+    'diagnose_config_document',
     'NetworkEntry',
     'PrincipalEntry',
     'Store',

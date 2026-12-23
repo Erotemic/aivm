@@ -152,3 +152,6 @@ class Store:
     # It is deliberately excluded from repr/equality and never serialized.
     _source_path: str = field(default='', repr=False, compare=False)
     _source_fingerprint: str = field(default='', repr=False, compare=False)
+    # Set when invalid fragments were left out of this store. Saving it would
+    # delete them, so every save path refuses.
+    _incomplete: bool = field(default=False, repr=False, compare=False)
