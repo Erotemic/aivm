@@ -44,6 +44,8 @@ _ALLOWED: dict[str, set[str]] = {
         'aivm.credentials.schema',
         'aivm.credentials.validation',
     },
+    # A rename relocates the caller's key directories and nothing else.
+    'aivm/vm/rename.py': {'aivm.credentials.rename'},
     # Released-store migration must preserve repository identity while
     # assigning principal-scoped IDs. It may use only the pure validator.
     'aivm/legacy/pre_0_6_0/migration.py': {'aivm.credentials.validation'},

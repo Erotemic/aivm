@@ -265,12 +265,10 @@ def _credential_from_dict(
         )
     try:
         repo = validate_credential_identity(
-            vm_name=vm_name,
             cred_id=values['id'],
             provider_host=values['provider_host'],
             owner=values['owner'],
             repository=values['repository'],
-            principal_id=values['principal_id'],
         )
         provider_key_id = validate_provider_key_id(values['provider_key_id'])
         provider_key_title = validate_metadata_text(
@@ -360,12 +358,10 @@ def _agent_credential_from_dict(
         )
     try:
         repo = validate_agent_credential_identity(
-            vm_name=vm_name,
             cred_id=values['id'],
             provider_host=values['provider_host'],
             owner=values['owner'],
             repository=values['repository'],
-            principal_id=values['principal_id'],
         )
         provider_key_id = validate_provider_key_id(values['provider_key_id'])
         provider_key_title = validate_metadata_text(

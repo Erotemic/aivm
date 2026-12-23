@@ -29,7 +29,7 @@ the aggregate-config and scope-reconstruction lists are intended to shrink.
 | `aivm.vm.update.virtiofs` | `aivm.legacy.pre_0_6_0` | `aivm/vm/update/virtiofs.py` | 1 |
 | `aivm.vm.update.virtiofs` | `aivm.legacy.pre_0_6_0.virtiofsd_wrapper` | `aivm/vm/update/virtiofs.py` | 1 |
 
-## Canonical `AgentVMConfig` references (276)
+## Canonical `AgentVMConfig` references (282)
 
 `ResolvedVMContext.effective_cfg` deliberately carries this aggregate
 compatibility view while canonical runtime consumers are narrowed.
@@ -85,7 +85,7 @@ compatibility view while canonical runtime consumers are narrowed.
 | `aivm.vm.images` | `aivm/vm/images.py` | 1 |
 | `aivm.vm.paths` | `aivm/vm/paths.py` | 3 |
 | `aivm.vm.provision` | `aivm/vm/provision.py` | 2 |
-| `aivm.vm.rename` | `aivm/vm/rename.py` | 5 |
+| `aivm.vm.rename` | `aivm/vm/rename.py` | 11 |
 | `aivm.vm.share` | `aivm/vm/share.py` | 9 |
 | `aivm.vm.tpm` | `aivm/vm/tpm.py` | 5 |
 | `aivm.vm.update.apply` | `aivm/vm/update/apply.py` | 1 |

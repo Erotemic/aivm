@@ -29,8 +29,9 @@ class VMRenameRequest:
     # The record's own ``name`` is what the store loads by. While it is
     # unchanged the store still describes the existing VM.
     record_changed: bool
-    # Both names were changed alike, so only the filename has the old one. A
-    # hand-made fragment looks the same; confirm ``old`` is a VM before acting.
+    # Both names were changed alike and nothing else shows that AIVM wrote the
+    # file. A hand-made fragment looks the same, so confirm that ``old`` is a
+    # VM before acting.
     ambiguous: bool
 
     def __str__(self) -> str:
@@ -64,7 +65,14 @@ def vm_rename_request(path: Path, text: str) -> VMRenameRequest | None:
         if inner == name:
             return None
         return VMRenameRequest(path, name, inner, False, False)
-    return VMRenameRequest(path, path.stem, name, True, inner == name)
+    # Only AIVM writes these, and it always names the file after the VM.
+    managed = any(
+        record.get(key)
+        for key in ('principals', 'credentials', 'agent_credentials')
+    )
+    return VMRenameRequest(
+        path, path.stem, name, True, inner == name and not managed
+    )
 
 
 def with_vm_name(path: Path, text: str, name: str) -> str:

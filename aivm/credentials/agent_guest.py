@@ -68,12 +68,10 @@ def guest_public_key_relpath(cred_id: str) -> str:
 def _validated_repository(entry: AgentCredentialEntry) -> GitRepository:
     try:
         return validate_agent_credential_identity(
-            vm_name=entry.vm_name,
             cred_id=entry.id,
             provider_host=entry.provider_host,
             owner=entry.owner,
             repository=entry.repository,
-            principal_id=entry.principal_id,
         )
     except ValueError as ex:
         raise AIVMError(str(ex)) from ex

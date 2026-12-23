@@ -17,10 +17,17 @@ We aim to adhere to [semantic versioning](https://semver.org/spec/v2.0.0.html).
   `aivm vm rename` or put the old name back. `--yes` does not confirm this.
 * Never save a partially loaded store, which would delete the skipped files.
 * Fix `aivm vm rename`: rename the disk and seed files that the domain XML is
-  repointed at; refuse up front while the VM has repository credentials, rather
-  than failing after the disk and domain moved; restore the domain name when a
-  later domain step fails; use sudo for storage the caller cannot write; and
-  update the caller's active VM.
+  repointed at, update the base-image path stored inside the disk, use sudo for
+  storage the caller cannot write, and update the caller's active VM.
+* Carry folder attachments and the caller's repository credentials through
+  `aivm vm rename`, instead of requiring them to be detached and revoked.
+  Another user's credentials still block it.
+* Check a rename completely before asking for approval, list every problem at
+  once, and reverse every step if one fails, up to and including the store
+  write.
+* Keep credential ids stable for the life of a grant. Renaming a VM that has
+  credentials moves the store to schema 15, which older builds refuse with a
+  request to upgrade.
 
 ### Command effect classification
 * Resolve command roles at request creation. Tolerating a nonzero exit is

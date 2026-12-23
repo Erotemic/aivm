@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from collections.abc import Callable, Container
 
 from .models import GitRepository
 
@@ -27,7 +28,10 @@ def _reject_control_characters(field: str, value: str) -> None:
 def credential_id(
     vm_name: str, canonical_repo: str, principal_id: str = ''
 ) -> str:
-    """Return the deterministic id for one principal/repository grant.
+    """Return the id to give a new principal/repository grant.
+
+    This only seeds the id. Once recorded it is opaque: renaming the VM keeps
+    it, so nothing may recompute it to find or check an existing record.
 
     Legacy records omit ``principal_id`` and retain the released VM/repository
     digest. Machine-store records include the persisted principal so two users
@@ -50,6 +54,26 @@ def validate_credential_id_format(value: str) -> str:
             f'Invalid credential id {text!r}; expected git-[0-9a-f]{{12}}.'
         )
     return text
+
+
+def unused_credential_id(
+    mint: Callable[[str, str, str], str],
+    vm_name: str,
+    canonical_repo: str,
+    principal_id: str,
+    taken: Container[str],
+) -> str:
+    """Mint an id for a new grant that no other record holds.
+
+    A renamed VM keeps its ids, so a later VM given its old name would seed the
+    same ones, and with them the same deploy-key title at the provider.
+    """
+    result = mint(vm_name, canonical_repo, principal_id)
+    attempt = 1
+    while result in taken:
+        attempt += 1
+        result = mint(vm_name, canonical_repo, f'{principal_id}#{attempt}')
+    return result
 
 
 def validate_repository_identity(
@@ -98,23 +122,14 @@ def validate_provider_host(provider_host: str) -> str:
 
 def validate_credential_identity(
     *,
-    vm_name: str,
     cred_id: str,
     provider_host: str,
     owner: str,
     repository: str,
-    principal_id: str = '',
 ) -> GitRepository:
-    """Validate and cross-check the persisted identity of a credential."""
-    validated_id = validate_credential_id_format(cred_id)
-    repo = validate_repository_identity(provider_host, owner, repository)
-    expected_id = credential_id(vm_name, repo.canonical, principal_id)
-    if validated_id != expected_id:
-        raise CredentialValidationError(
-            f'Credential id {validated_id!r} does not match VM {vm_name!r} '
-            f'and repository {repo.display!r}; expected {expected_id!r}.'
-        )
-    return repo
+    """Validate the persisted identity of a credential."""
+    validate_credential_id_format(cred_id)
+    return validate_repository_identity(provider_host, owner, repository)
 
 
 def validate_metadata_text(field: str, value: str) -> str:

@@ -20,7 +20,6 @@ from .models import (
     NetworkEntry,
     PrincipalEntry,
     Store,
-    STORE_SCHEMA_VERSION,
     VMEntry,
 )
 from .parse import _lexical_dir, _norm_dir
@@ -63,7 +62,7 @@ def set_vm_credential_backend(
         raise KeyError(f'Unknown VM {vm_name!r}')
     matches[0].cfg.vm.credential_backend = normalized
     if reg.store_kind == 'machine' and normalized != 'auto':
-        reg.schema_version = max(reg.schema_version, STORE_SCHEMA_VERSION)
+        reg.schema_version = max(reg.schema_version, 14)
     return normalized
 
 

@@ -156,13 +156,16 @@ locates its subject *by* name, so a changed name leaves it nothing to compare
 against.
 
 The rename refuses rather than guessing when it cannot do the job safely --
-a running VM, a name already taken by another VM or libvirt domain, live bind
-mounts under the storage tree, or installed root-owned persistent host-bind
-replay artifacts (whose manifest filename and systemd unit both embed the VM
-name). Detach persistent attachments first, rename, then reattach.
-It also refuses while the VM has repository credentials, whose ids and key
-paths are derived from the VM name. Revoke them while the VM is running, then
-add them again after the rename.
+a running VM, a name already taken by another VM or libvirt domain, or mounts
+under the storage tree that AIVM did not make. It lists every problem at once,
+before asking for approval.
+
+Folder attachments and your own repository credentials carry over. The rename
+unmounts the host-side binds, which the next ``aivm vm up`` restores, and
+replaces the boot-time replay service. Deploy keys stay valid at the provider
+and in the guest, and credential ids do not change. If someone else has a
+credential on a shared VM, they must revoke it first: their keys are in their
+own account.
 
 You can also ask for a rename by changing either ``name`` in the VM's config
 file. ``aivm config edit`` asks about it when the editor closes, and ``aivm vm

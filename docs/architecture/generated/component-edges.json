@@ -2845,6 +2845,12 @@
           "path": "aivm/credentials/providers.py"
         },
         {
+          "imported": "aivm.config_store.models",
+          "importer": "aivm.credentials.rename",
+          "occurrences": 1,
+          "path": "aivm/credentials/rename.py"
+        },
+        {
           "imported": "aivm.config_store",
           "importer": "aivm.credentials.service",
           "occurrences": 1,
@@ -3069,6 +3075,12 @@
           "importer": "aivm.vm.rename",
           "occurrences": 1,
           "path": "aivm/vm/rename.py"
+        },
+        {
+          "imported": "aivm.host_identity",
+          "importer": "aivm.vm.rename",
+          "occurrences": 1,
+          "path": "aivm/vm/rename.py"
         }
       ],
       "note": "",
@@ -3127,7 +3139,19 @@
           "path": "aivm/vm/deletion.py"
         },
         {
+          "imported": "aivm.attachments.persistent",
+          "importer": "aivm.vm.rename",
+          "occurrences": 1,
+          "path": "aivm/vm/rename.py"
+        },
+        {
           "imported": "aivm.attachments.persistent.manifest",
+          "importer": "aivm.vm.rename",
+          "occurrences": 1,
+          "path": "aivm/vm/rename.py"
+        },
+        {
+          "imported": "aivm.attachments.resolve",
           "importer": "aivm.vm.rename",
           "occurrences": 1,
           "path": "aivm/vm/rename.py"
@@ -3383,6 +3407,12 @@
           "importer": "aivm.vm.deletion",
           "occurrences": 1,
           "path": "aivm/vm/deletion.py"
+        },
+        {
+          "imported": "aivm.credentials.rename",
+          "importer": "aivm.vm.rename",
+          "occurrences": 1,
+          "path": "aivm/vm/rename.py"
         }
       ],
       "note": "",
@@ -3932,6 +3962,12 @@
         },
         {
           "imported": "aivm.config_store",
+          "importer": "aivm.vm.rename",
+          "occurrences": 1,
+          "path": "aivm/vm/rename.py"
+        },
+        {
+          "imported": "aivm.config_store.models",
           "importer": "aivm.vm.rename",
           "occurrences": 1,
           "path": "aivm/vm/rename.py"

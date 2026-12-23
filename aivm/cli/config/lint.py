@@ -419,14 +419,12 @@ def _lint_store_text(text: str) -> list[str]:
                     if not missing:
                         try:
                             validate_credential_identity(
-                                vm_name=str(item.get('name', '')).strip(),
                                 cred_id=cred_id,
                                 provider_host=str(
                                     cred.get('provider_host', '')
                                 ),
                                 owner=str(cred.get('owner', '')),
                                 repository=str(cred.get('repository', '')),
-                                principal_id=str(cred.get('principal_id', '')),
                             )
                             validate_provider_key_id(
                                 str(cred.get('provider_key_id', ''))
