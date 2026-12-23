@@ -242,7 +242,15 @@ def _renamed_store(reg: Store, old_name: str, new_name: str) -> Store:
         reg,
         active_vm=new_name if reg.active_vm == old_name else reg.active_vm,
         vms=[
-            replace(item, name=new_name) if item.name == old_name else item
+            # Both names, or the leftover one reads as a request to rename
+            # the VM back.
+            replace(
+                item,
+                name=new_name,
+                cfg=replace(item.cfg, vm=replace(item.cfg.vm, name=new_name)),
+            )
+            if item.name == old_name
+            else item
             for item in reg.vms
         ],
         attachments=[

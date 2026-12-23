@@ -13,6 +13,7 @@ from ...config_store import (
     diagnose_config_document,
     require_vm,
 )
+from ...config_store.io import pending_vm_renames
 from ...errors import AIVMError
 from ...profile_store import UserProfileStore, save_user_profile
 from ...scoped_store import (
@@ -23,6 +24,7 @@ from ...scoped_store import (
     save_scope_store,
 )
 from .._common import _BaseCommand
+from ..vm_rename_request import offer_vm_rename
 from .editor import edit_path, print_config_problems, select_editor_command
 from .paths import _role_source, _vm_config_source
 
@@ -109,6 +111,16 @@ def _edit_config_file(path: Path, scope: StoreScope, args: Any) -> int:
     names_before = _vm_names_in(path, scope.store_path)
     while True:
         edit_path(path, command)
+        for request in pending_vm_renames(scope.store_path):
+            if request.path != path.resolve() or (
+                request.ambiguous and request.old not in names_before
+            ):
+                continue
+            result = offer_vm_rename(
+                request, scope, config_opt=args.config, can_ask=not args.yes
+            )
+            if result is not None:
+                return result
         problems = _edit_problems(path, scope, names_before)
         if not problems:
             return 0
@@ -151,6 +163,8 @@ def _edit_problems(
             load_scope_profile(scope)
         except (ValueError, TypeError) as ex:
             problems.append(ConfigProblem(path, str(ex)))
+    if any(item.path == path.resolve() for item in problems):
+        return problems
     names = _vm_names_in(path, scope.store_path)
     removed, added = names_before - names, names - names_before
     # A name matching its fragment's filename is a repair, not a rename.

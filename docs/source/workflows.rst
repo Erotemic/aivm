@@ -164,8 +164,11 @@ It also refuses while the VM has repository credentials, whose ids and key
 paths are derived from the VM name. Revoke them while the VM is running, then
 add them again after the rename.
 
-Do not rename a VM by changing ``name`` with ``aivm config edit``: that leaves
-the domain, disk, and credentials under the old name.
+You can also ask for a rename by changing either ``name`` in the VM's config
+file. ``aivm config edit`` asks about it when the editor closes, and ``aivm vm
+update`` asks if you used another editor. Answering yes runs ``aivm vm
+rename``, with the same requirements as above; answering no puts the old name
+back. Until you answer, other VM commands refuse a changed top-level ``name``.
 
 The guest's *own* hostname is not changed. AIVM only sets it through
 cloud-init's ``local-hostname`` on first boot and does not manage it

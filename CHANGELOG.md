@@ -10,8 +10,11 @@ We aim to adhere to [semantic versioning](https://semver.org/spec/v2.0.0.html).
   healthy ones, and `status` and `lint` exit nonzero. Commands that act on a VM
   still refuse an invalid store, now with a message instead of a traceback.
 * Validate after `aivm config edit` and `aivm vm edit`: report a bad edit at
-  once and offer to edit again, revert, or keep it. Changing a VM's `name` this
-  way is reported too, with the `aivm vm rename` command to use instead.
+  once and offer to edit again, revert, or keep it.
+* Treat an edited VM name as a request to rename. When `name` or
+  `[vms.vm] name` disagrees with the fragment's filename, `aivm config edit`,
+  `aivm vm edit` and `aivm vm update` ask whether to rename the VM, then run
+  `aivm vm rename` or put the old name back. `--yes` does not confirm this.
 * Never save a partially loaded store, which would delete the skipped files.
 * Fix `aivm vm rename`: rename the disk and seed files that the domain XML is
   repointed at; refuse up front while the VM has repository credentials, rather

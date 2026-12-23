@@ -130,7 +130,9 @@ def test_edit_reports_a_name_change(
     argv = [*command, 'vm-b', '--config', str(split_store)]
     editor = _editor(tmp_path, 'name = "vm-b"', 'name = "vm-c"')
     assert run_cli([*argv, '--editor', editor]) == 2
-    assert 'aivm vm rename vm-c --vm vm-b' in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "names VM 'vm-b' as 'vm-c'" in err
+    assert 'aivm vm update' in err
 
 
 def test_edit_can_revert_a_bad_edit(

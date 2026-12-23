@@ -1517,6 +1517,12 @@
           "path": "aivm/cli/vm_lifecycle.py"
         },
         {
+          "imported": "aivm.vm.domain",
+          "importer": "aivm.cli.vm_update",
+          "occurrences": 1,
+          "path": "aivm/cli/vm_update.py"
+        },
+        {
           "imported": "aivm.vm.tpm",
           "importer": "aivm.cli.vm_update",
           "occurrences": 2,
@@ -1819,7 +1825,19 @@
           "path": "aivm/cli/vm_lifecycle.py"
         },
         {
+          "imported": "aivm.scoped_store",
+          "importer": "aivm.cli.vm_rename_request",
+          "occurrences": 1,
+          "path": "aivm/cli/vm_rename_request.py"
+        },
+        {
           "imported": "aivm.operational_scope",
+          "importer": "aivm.cli.vm_update",
+          "occurrences": 1,
+          "path": "aivm/cli/vm_update.py"
+        },
+        {
+          "imported": "aivm.scoped_store",
           "importer": "aivm.cli.vm_update",
           "occurrences": 1,
           "path": "aivm/cli/vm_update.py"
@@ -1852,6 +1870,12 @@
         },
         {
           "imported": "aivm.config_store",
+          "importer": "aivm.cli.config.edit",
+          "occurrences": 1,
+          "path": "aivm/cli/config/edit.py"
+        },
+        {
+          "imported": "aivm.config_store.io",
           "importer": "aivm.cli.config.edit",
           "occurrences": 1,
           "path": "aivm/cli/config/edit.py"
@@ -1981,6 +2005,24 @@
           "importer": "aivm.cli.vm_creds",
           "occurrences": 1,
           "path": "aivm/cli/vm_creds.py"
+        },
+        {
+          "imported": "aivm.config_store.io",
+          "importer": "aivm.cli.vm_rename_request",
+          "occurrences": 1,
+          "path": "aivm/cli/vm_rename_request.py"
+        },
+        {
+          "imported": "aivm.config_store.vm_names",
+          "importer": "aivm.cli.vm_rename_request",
+          "occurrences": 1,
+          "path": "aivm/cli/vm_rename_request.py"
+        },
+        {
+          "imported": "aivm.config_store.io",
+          "importer": "aivm.cli.vm_update",
+          "occurrences": 1,
+          "path": "aivm/cli/vm_update.py"
         }
       ],
       "note": "",
@@ -4725,6 +4767,12 @@
           "importer": "aivm.config_store.resolve",
           "occurrences": 1,
           "path": "aivm/config_store/resolve.py"
+        },
+        {
+          "imported": "aivm.errors",
+          "importer": "aivm.config_store.vm_names",
+          "occurrences": 1,
+          "path": "aivm/config_store/vm_names.py"
         },
         {
           "imported": "aivm.errors",

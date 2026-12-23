@@ -15,9 +15,12 @@ import kwconf
 
 from ..commands import CommandManager
 from ..config import AgentVMConfig
+from ..config_store.io import pending_vm_renames
 from ..errors import AIVMError
 from ..operational_scope import announce_vm_machine_impact
+from ..scoped_store import resolve_store_scope
 from ..services import load_cfg_with_path
+from ..vm.domain import _get_vm_state
 from ..vm.tpm import TpmChoice
 from ..vm.update import (
     RestartKind,
@@ -28,6 +31,7 @@ from ..vm.update import (
 )
 from ..vm.update.render import _preview_vm_update
 from ._common import _BaseCommand
+from .vm_rename_request import offer_vm_rename
 
 
 @dataclass(frozen=True)
@@ -94,6 +98,30 @@ def run_vm_update(request: VMUpdateRequest) -> int:
     return 0
 
 
+def _handle_requested_rename(args: Any) -> int | None:
+    """Settle an edited VM name first; return an exit code to stop there."""
+    scope = resolve_store_scope(args.config)
+    for request in pending_vm_renames(scope.store_path):
+        if args.vm and args.vm not in {request.old, request.new}:
+            continue
+        if request.ambiguous and _get_vm_state(request.old)[0] != 0:
+            continue
+        result = offer_vm_rename(
+            request,
+            scope,
+            config_opt=args.config,
+            can_ask=not (args.yes or args.dry_run),
+        )
+        if result is not None:
+            return result
+        if request.record_changed and request in pending_vm_renames(
+            scope.store_path
+        ):
+            # Updating now would act on a VM that does not exist yet.
+            return 0 if args.dry_run else 2
+    return None
+
+
 class VMUpdateCLI(_BaseCommand):
     """Reconcile VM config drift against live host/libvirt state."""
 
@@ -129,6 +157,9 @@ class VMUpdateCLI(_BaseCommand):
                 'pass --tpm emulator to add one.'
             )
         restart_policy = normalize_restart_policy(args.restart)
+        result = _handle_requested_rename(args)
+        if result is not None:
+            return result
         cfg, store_path = load_cfg_with_path(args.config, vm_opt=args.vm)
         if args.tpm:
             cfg.vm.tpm = args.tpm

@@ -16,7 +16,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import re
 import shutil
 import tempfile
 import tomllib
@@ -45,6 +44,12 @@ from .render import (
     render_store_root_toml,
     render_store_toml,
     render_store_vm_toml,
+)
+from .vm_names import (
+    VMRenameRequest,
+    fragment_stem,
+    vm_rename_request,
+    with_vm_name,
 )
 
 
@@ -471,6 +476,14 @@ def _load_config_document_unlocked(
         loaded = _parse_sources(sources)
     except _CONTENT_ERRORS as ex:
         raise InvalidConfigError(fpath, _find_problems(sources, ex)) from ex
+    # Loading by the new name would make the existing VM look absent.
+    renamed = [
+        ConfigProblem(item.path, str(item))
+        for item in _rename_requests(sources)
+        if item.record_changed and not item.ambiguous
+    ]
+    if renamed:
+        raise InvalidConfigError(fpath, renamed)
     logger.trace(
         'Finish load config document layout={} sources={}',
         loaded.layout,
@@ -508,24 +521,54 @@ def _parse_sources(sources: list[ConfigSource]) -> LoadedStore:
     )
 
 
+def _rename_requests(sources: list[ConfigSource]) -> list[VMRenameRequest]:
+    requests: list[VMRenameRequest] = []
+    for src in sources:
+        if src.role != 'vm':
+            continue
+        try:
+            text = src.path.read_text(encoding='utf-8')
+            request = vm_rename_request(src.path, text)
+        except _CONTENT_ERRORS:
+            continue
+        if request is not None:
+            requests.append(request)
+    return requests
+
+
+def pending_vm_renames(path: Path) -> list[VMRenameRequest]:
+    """Return renames requested by editing names in split VM fragments.
+
+    Works on a store the strict loader rejects, since an edited name is a
+    common reason for that.
+    """
+    return _rename_requests(split_source_paths(path))
+
+
+def set_vm_fragment_name(root: Path, path: Path, name: str) -> None:
+    """Rewrite only the name fields of one VM fragment."""
+    root = root.expanduser().resolve()
+    io_policy = _resolve_io_policy(root, None)
+    with _store_lock(root, io_policy):
+        text = with_vm_name(path, path.read_text(encoding='utf-8'), name)
+        _atomic_write_text(path, text, io_policy)
+
+
 def _find_problems(
     sources: list[ConfigSource], cause: Exception
 ) -> list[ConfigProblem]:
     """Attribute a failed load to the files that are invalid on their own."""
     problems: list[ConfigProblem] = []
     for src in sources:
-        names: list[str] = []
         try:
-            text = src.path.read_text(encoding='utf-8')
-            names, _ = _raw_names_from_text(text)
-            parse_store_toml(text)
+            parse_store_toml(src.path.read_text(encoding='utf-8'))
         except _CONTENT_ERRORS as ex:
-            message = str(ex)
-            if src.role == 'vm' and names and src.path.stem not in names:
-                message += (
-                    f' If this VM was renamed by editing its `name`, put '
-                    f'{src.path.stem!r} back and use `aivm vm rename`.'
-                )
+            # An edited name is the cause of whatever else it broke, such as
+            # credential ids derived from it.
+            renamed = [
+                item for item in _rename_requests([src]) if item.record_changed
+            ]
+            message = str(renamed[0]) if renamed else str(ex)
             problems.append(ConfigProblem(src.path, message))
     # Each file may be valid alone while they conflict, e.g. a duplicate VM.
     return problems or [ConfigProblem(None, str(cause))]
@@ -645,8 +688,7 @@ def inspect_store_for_preview(path: Path) -> Store:
 
 def _safe_fragment_stem(name: str) -> str:
     """Return a conservative filename stem for a config fragment."""
-    stem = re.sub(r'[^A-Za-z0-9_.-]+', '_', name.strip())
-    stem = stem.strip('._')
+    stem = fragment_stem(name)
     if not stem:
         raise ValueError(
             f'Cannot derive config fragment filename from {name!r}'
