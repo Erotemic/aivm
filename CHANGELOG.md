@@ -28,6 +28,9 @@ We aim to adhere to [semantic versioning](https://semver.org/spec/v2.0.0.html).
 * Keep credential ids stable for the life of a grant. Renaming a VM that has
   credentials moves the store to schema 15, which older builds refuse with a
   request to upgrade.
+* Keep the recorded access identity when a renamed VM's record is saved, which
+  made `aivm vm up` fail after starting it, and never let one VM's identity
+  record replace another's.
 
 ### Command effect classification
 * Resolve command roles at request creation. Tolerating a nonzero exit is

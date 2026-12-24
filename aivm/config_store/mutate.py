@@ -314,8 +314,16 @@ def remove_agent_credential(
     return len(reg.agent_credentials) != original
 
 def upsert_principal(reg: Store, principal: PrincipalEntry) -> None:
-    """Insert or replace one VM principal by stable id."""
-    existing = [item for item in reg.principals if item.id == principal.id]
+    """Insert or replace one VM principal by stable id.
+
+    Ids are unique only within a VM: a renamed VM keeps its ids, and a later
+    VM given its old name seeds the same ones.
+    """
+    existing = [
+        item
+        for item in reg.principals
+        if item.vm_name == principal.vm_name and item.id == principal.id
+    ]
     if existing:
         reg.principals[reg.principals.index(existing[0])] = principal
     else:

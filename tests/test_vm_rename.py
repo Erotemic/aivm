@@ -8,14 +8,20 @@ import pytest
 from pytest import MonkeyPatch
 
 from aivm.config import AgentVMConfig
-from aivm.config_store import CredentialEntry, load_store, save_store
+from aivm.config_store import CredentialEntry, Store, load_store, save_store
 from aivm.credentials.models import GitRepository
 from aivm.credentials.service import credential_id_for_grant
 from aivm.credentials.validation import credential_id
-from aivm.scoped_store import StoreScope, resolve_store_scope
+from aivm.machine_store import machine_store_layout
+from aivm.scoped_store import (
+    StoreScope,
+    persist_creator_vm,
+    resolve_store_scope,
+)
 from aivm.services import load_cfg
 from aivm.vm.rename import (
     VMRenameError,
+    _renamed_store,
     rename_managed_vm,
     validate_vm_name,
 )
@@ -363,3 +369,36 @@ def test_dry_run_inspects_but_changes_nothing(
     assert cfg_path.read_text() == before
     changes = {'mv', 'umount', 'rm', 'domrename', 'define', 'systemctl'}
     assert not [cmd for cmd in rec.normalized if changes & set(cmd)]
+
+
+def test_a_renamed_vm_keeps_one_principal_per_user(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    """Principal ids are seeded from the VM name but outlive it."""
+    monkeypatch.setenv('AIVM_MACHINE_STORE_ROOT', str(tmp_path / 'machine'))
+    monkeypatch.setenv('XDG_CONFIG_HOME', str(tmp_path / 'config'))
+    root = machine_store_layout().config_path
+    scope = resolve_store_scope(str(root))
+    assert scope.is_machine
+    cfg = AgentVMConfig()
+    cfg.vm.name = 'old'
+    reg = Store(store_kind='machine')
+    original, _ = persist_creator_vm(
+        scope, reg, cfg, set_active=True, reason='create'
+    )
+
+    renamed = _renamed_store(load_store(root), 'old', 'new')
+    cfg.vm.name = 'new'
+    kept, _ = persist_creator_vm(
+        scope, renamed, cfg, set_active=True, reason='vm up'
+    )
+    assert kept.id == original.id
+
+    # A new VM given the old name seeds the same id. It must not replace the
+    # renamed VM's record.
+    cfg.vm.name = 'old'
+    persist_creator_vm(
+        scope, renamed, cfg, set_active=False, reason='create another'
+    )
+    principals = load_store(root).principals
+    assert sorted(item.vm_name for item in principals) == ['new', 'old']

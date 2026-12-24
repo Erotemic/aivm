@@ -1,7 +1,7 @@
 """Rename against real libvirt, qemu-img, bind mounts, and systemd.
 
-The domain is never booted, so this needs no image download and well under a
-megabyte of disk. What it proves is the part fakes cannot: that every path
+The disk is blank, so the VM starts but boots no guest. That needs no image
+download and well under a megabyte of disk. What it proves is the part fakes cannot: that every path
 recorded by those tools is valid under the new name, and that a late failure
 puts all of it back.
 """
@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import tempfile
 import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -85,7 +86,10 @@ def host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[_Host]:
     monkeypatch.setenv('XDG_CONFIG_HOME', str(tmp_path / 'config'))
     monkeypatch.setenv('XDG_DATA_HOME', str(tmp_path / 'data'))
 
-    base = tmp_path / 'libvirt' / old
+    # Not under tmp_path, whose private parents QEMU's user cannot enter.
+    storage = Path(tempfile.mkdtemp(prefix='aivm-e2e-ren-', dir='/var/tmp'))
+    storage.chmod(0o755)
+    base = storage / old
     for name in ('images', 'cloud-init', 'persistent-root'):
         (base / name).mkdir(parents=True)
     backing = base / 'images' / 'base.img'
@@ -169,11 +173,16 @@ def host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[_Host]:
         assert run_cli([*argv, '--vm', old]) == 0
         argv = ['vm', 'persistent_host_replay', '--yes']
         assert run_cli([*argv, '--vm', old]) == 0
-        assert _mounts(tmp_path / 'libvirt'), 'fixture must have a live bind'
+        assert _mounts(storage), 'fixture must have a live bind'
         yield result
     finally:
-        for target in _mounts(tmp_path / 'libvirt'):
+        for name in (old, new):
+            _virsh('destroy', name, check=False)
+        for target in _mounts(storage):
             _sudo('umount', target, check=False)
+        # Refuse to recurse into a bind that would not unmount.
+        assert not _mounts(storage)
+        _sudo('rm', '-rf', '--one-file-system', str(storage))
         for name in (old, new):
             _virsh('undefine', name, check=False)
             for unit in _replay_units(name):
@@ -230,15 +239,22 @@ def test_rename_and_back_with_attachments_and_credentials(host: _Host) -> None:
     for old, new in ((host.old, host.new), (host.new, host.old)):
         assert run_cli(['vm', 'rename', new, '--vm', old, '--yes']) == 0
         _assert_usable(host, new, old)
-        # The replay files describe the new name well enough to export again.
-        # Not by starting the unit: its PrivateTmp hides pytest's directory.
         [unit, _link] = _replay_units(new)
         assert f'--vm-name "{new}" ' in Path(unit).read_text()
-        argv = ['vm', 'persistent_host_replay', '--vm', new, '--yes']
-        assert run_cli(argv) == 0
+        # Starting it exercises QEMU opening the moved disk, the exports, and
+        # the store write that `vm up` makes under the new name.
+        argv = ['vm', 'up', '--config', str(host.root), '--yes']
+        assert run_cli([*argv, '--ensure_firewall', 'False']) == 0
+        assert _virsh('domstate', new).strip() == 'running'
         binds = _mounts(host.base.with_name(new))
         assert len(binds) == 1
         assert (Path(binds[0]) / 'flag.txt').read_text() == 'precious'
+        store = load_store(host.root)
+        [principal] = store.principals
+        assert [a.owner_principal_id for a in store.attachments] == [
+            principal.id
+        ]
+        _virsh('destroy', new)
 
 
 def test_failure_at_the_last_step_restores_everything(
