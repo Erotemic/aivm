@@ -267,3 +267,21 @@ def test_failure_at_the_last_step_restores_everything(
     with pytest.raises(OSError, match='disk full'):
         run_cli(['vm', 'rename', host.new, '--vm', host.old, '--yes'])
     _assert_usable(host, host.old, host.new)
+
+
+def test_detach_missing_removes_a_persistent_folder(
+    host: _Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Uses this module's host: a live bind whose source then disappears."""
+    moved = host.source.with_name('moved')
+    host.source.rename(moved)
+    monkeypatch.setattr('sys.stdin.isatty', lambda: True, raising=False)
+    monkeypatch.setattr('builtins.input', lambda prompt='': 'y')
+
+    argv = ['detach', '--missing', '--vm', host.old, '--yes']
+    assert run_cli(argv) == 0
+
+    assert load_store(host.root).attachments == []
+    assert _mounts(host.base) == []
+    assert _replay_units(host.old) == []
+    assert (moved / 'flag.txt').read_text() == 'precious'

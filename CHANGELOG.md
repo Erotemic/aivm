@@ -32,6 +32,10 @@ We aim to adhere to [semantic versioning](https://semver.org/spec/v2.0.0.html).
   made `aivm vm up` fail after starting it, and never let one VM's identity
   record replace another's.
 
+### Stale attachment cleanup
+* Add `aivm detach --missing` to list and detach every attachment of yours
+  whose host folder no longer exists. It always asks first, even with `--yes`.
+
 ### Command effect classification
 * Resolve command roles at request creation. Tolerating a nonzero exit is
   never evidence that a privileged command is read-only; unknown effects

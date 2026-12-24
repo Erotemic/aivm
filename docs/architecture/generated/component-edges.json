@@ -847,6 +847,12 @@
           "path": "aivm/cli/vm_attach.py"
         },
         {
+          "imported": "aivm.attachments.health",
+          "importer": "aivm.cli.vm_attach",
+          "occurrences": 1,
+          "path": "aivm/cli/vm_attach.py"
+        },
+        {
           "imported": "aivm.attachments.ownership",
           "importer": "aivm.cli.vm_attach",
           "occurrences": 1,

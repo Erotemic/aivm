@@ -14,7 +14,10 @@ from aivm.config_store import (
     Store,
     find_attachment_for_vm,
     load_store,
+    save_store,
+    upsert_vm,
 )
+from aivm.errors import AIVMError
 from aivm.status import ProbeOutcome
 from aivm.vm.share import AttachmentMode
 from tests.helpers import (
@@ -23,6 +26,7 @@ from tests.helpers import (
     records,
     resolved_test_context,
     returns,
+    run_cli,
 )
 
 
@@ -409,3 +413,104 @@ def test_detach_matches_deleted_source_lexically(
         find_attachment_for_vm(load_store(cfg_path), host_src, cfg.vm.name)
         is None
     )
+
+
+@pytest.fixture
+def missing_folder_store(monkeypatch: MonkeyPatch, tmp_path: Path) -> Path:
+    """One present and one missing folder, on a shut-off VM."""
+    cfg = make_cfg(None, **{'vm.name': 'vm-missing'})
+    cfg_path = tmp_path / 'config.toml'
+    (tmp_path / 'here').mkdir()
+    store = Store()
+    upsert_vm(store, cfg)
+    store.attachments = [
+        AttachmentEntry(
+            host_path=str(tmp_path / name),
+            vm_name='vm-missing',
+            mode='direct-virtiofs',
+        )
+        for name in ('here', 'gone')
+    ]
+    save_store(store, cfg_path)
+    # The live VM is the boundary; everything else runs for real.
+    patch_ns(
+        monkeypatch,
+        'aivm.cli.vm_attach',
+        {'probe_vm_state': returns((ProbeOutcome(False, 'shut off'), False))},
+    )
+    monkeypatch.setattr('sys.stdin.isatty', lambda: True, raising=False)
+    return cfg_path
+
+
+def _attached_names(cfg_path: Path) -> list[str]:
+    return [Path(a.host_path).name for a in load_store(cfg_path).attachments]
+
+
+@pytest.mark.parametrize(
+    ('answer', 'code', 'left'),
+    [
+        pytest.param('y', 0, ['here'], id='accepted'),
+        pytest.param('', 1, ['gone', 'here'], id='declined'),
+    ],
+)
+def test_detach_missing_asks_even_with_yes(
+    missing_folder_store: Path,
+    monkeypatch: MonkeyPatch,
+    answer: str,
+    code: int,
+    left: list[str],
+) -> None:
+    asked: list[str] = []
+
+    def reply(prompt: str = '') -> str:
+        asked.append(prompt)
+        return answer
+
+    monkeypatch.setattr('builtins.input', reply)
+    argv = ['detach', '--missing', '--yes', '--config']
+    assert run_cli([*argv, str(missing_folder_store)]) == code
+    assert len(asked) == 1
+    assert _attached_names(missing_folder_store) == left
+
+
+def test_detach_missing_keeps_a_folder_that_came_back(
+    missing_folder_store: Path, monkeypatch: MonkeyPatch, tmp_path: Path
+) -> None:
+    def reply(prompt: str = '') -> str:
+        (tmp_path / 'gone').mkdir()
+        return 'y'
+
+    monkeypatch.setattr('builtins.input', reply)
+    argv = ['detach', '--missing', '--config', str(missing_folder_store)]
+    assert run_cli(argv) == 0
+    assert _attached_names(missing_folder_store) == ['gone', 'here']
+
+
+@pytest.mark.parametrize(
+    ('extra', 'tty', 'code'),
+    [
+        pytest.param(['--dry_run'], True, 0, id='dry_run'),
+        pytest.param(['--yes'], False, 1, id='not_a_terminal'),
+    ],
+)
+def test_detach_missing_only_lists_when_it_cannot_ask(
+    missing_folder_store: Path,
+    monkeypatch: MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    extra: list[str],
+    tty: bool,
+    code: int,
+) -> None:
+    monkeypatch.setattr('sys.stdin.isatty', lambda: tty, raising=False)
+    monkeypatch.setattr('builtins.input', _forbidden('must not ask'))
+    argv = ['detach', '--missing', '--config', str(missing_folder_store)]
+    assert run_cli([*argv, *extra]) == code
+    out = capsys.readouterr().out
+    assert '/gone (' in out and '/here (' not in out
+    assert _attached_names(missing_folder_store) == ['gone', 'here']
+
+
+def test_detach_missing_rejects_a_directory(missing_folder_store: Path) -> None:
+    argv = ['detach', '/some/dir', '--missing', '--config']
+    with pytest.raises(AIVMError, match='Do not combine'):
+        run_cli([*argv, str(missing_folder_store)])

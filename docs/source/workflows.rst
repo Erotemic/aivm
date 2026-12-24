@@ -291,6 +291,10 @@ Moving an existing persistent attachment to a different filesystem:
   record from either path. Run ``aivm attach .`` explicitly to reauthorize the
   current directory object while retaining the saved guest destination and
   access mode. Stop work using the affected attachment first.
+* ``aivm detach --missing`` finds your attachments whose host folder no longer
+  exists, lists them, and offers to detach them all. It always asks, even with
+  ``--yes``, because an unmounted drive also looks missing. Folders that were
+  replaced or cannot be checked are left alone.
 * If an earlier detach was interrupted, retry ``aivm detach .`` before
   ``aivm attach .``. Invoke both from the usual logical project path; AIVM
   creates the appropriate guest aliases. Reserve ``--guest_dst`` for an
