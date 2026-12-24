@@ -465,6 +465,12 @@
           "path": "aivm/attachments/guest.py"
         },
         {
+          "imported": "aivm.fs_identity",
+          "importer": "aivm.attachments.health",
+          "occurrences": 1,
+          "path": "aivm/attachments/health.py"
+        },
+        {
           "imported": "aivm.vm.paths",
           "importer": "aivm.attachments.persistent",
           "occurrences": 1,
@@ -599,6 +605,12 @@
           "path": "aivm/attachments/session.py"
         },
         {
+          "imported": "aivm.scoped_store",
+          "importer": "aivm.attachments.session",
+          "occurrences": 1,
+          "path": "aivm/attachments/session.py"
+        },
+        {
           "imported": "aivm.services",
           "importer": "aivm.attachments.session",
           "occurrences": 2,
@@ -624,6 +636,12 @@
       "classification": "accepted",
       "from": "attachments",
       "imports": [
+        {
+          "imported": "aivm.config_store",
+          "importer": "aivm.attachments.health",
+          "occurrences": 1,
+          "path": "aivm/attachments/health.py"
+        },
         {
           "imported": "aivm.config_store",
           "importer": "aivm.attachments.ownership",
@@ -811,6 +829,12 @@
           "path": "aivm/cli/config/paths.py"
         },
         {
+          "imported": "aivm.attachments.health",
+          "importer": "aivm.cli.main",
+          "occurrences": 1,
+          "path": "aivm/cli/main.py"
+        },
+        {
           "imported": "aivm.attachments.ownership",
           "importer": "aivm.cli.main",
           "occurrences": 1,
@@ -818,6 +842,12 @@
         },
         {
           "imported": "aivm.attachments.guest",
+          "importer": "aivm.cli.vm_attach",
+          "occurrences": 1,
+          "path": "aivm/cli/vm_attach.py"
+        },
+        {
+          "imported": "aivm.attachments.health",
           "importer": "aivm.cli.vm_attach",
           "occurrences": 1,
           "path": "aivm/cli/vm_attach.py"
@@ -1493,6 +1523,12 @@
           "path": "aivm/cli/vm_lifecycle.py"
         },
         {
+          "imported": "aivm.vm.domain",
+          "importer": "aivm.cli.vm_update",
+          "occurrences": 1,
+          "path": "aivm/cli/vm_update.py"
+        },
+        {
           "imported": "aivm.vm.tpm",
           "importer": "aivm.cli.vm_update",
           "occurrences": 2,
@@ -1705,6 +1741,12 @@
           "path": "aivm/cli/vm_cache.py"
         },
         {
+          "imported": "aivm.scoped_store",
+          "importer": "aivm.cli.vm_config",
+          "occurrences": 1,
+          "path": "aivm/cli/vm_config.py"
+        },
+        {
           "imported": "aivm.runtime",
           "importer": "aivm.cli.vm_connect",
           "occurrences": 1,
@@ -1789,7 +1831,19 @@
           "path": "aivm/cli/vm_lifecycle.py"
         },
         {
+          "imported": "aivm.scoped_store",
+          "importer": "aivm.cli.vm_rename_request",
+          "occurrences": 1,
+          "path": "aivm/cli/vm_rename_request.py"
+        },
+        {
           "imported": "aivm.operational_scope",
+          "importer": "aivm.cli.vm_update",
+          "occurrences": 1,
+          "path": "aivm/cli/vm_update.py"
+        },
+        {
+          "imported": "aivm.scoped_store",
           "importer": "aivm.cli.vm_update",
           "occurrences": 1,
           "path": "aivm/cli/vm_update.py"
@@ -1827,10 +1881,22 @@
           "path": "aivm/cli/config/edit.py"
         },
         {
+          "imported": "aivm.config_store.io",
+          "importer": "aivm.cli.config.edit",
+          "occurrences": 1,
+          "path": "aivm/cli/config/edit.py"
+        },
+        {
           "imported": "aivm.profile_store",
           "importer": "aivm.cli.config.edit",
           "occurrences": 1,
           "path": "aivm/cli/config/edit.py"
+        },
+        {
+          "imported": "aivm.config_store",
+          "importer": "aivm.cli.config.editor",
+          "occurrences": 1,
+          "path": "aivm/cli/config/editor.py"
         },
         {
           "imported": "aivm.config_store",
@@ -1945,6 +2011,24 @@
           "importer": "aivm.cli.vm_creds",
           "occurrences": 1,
           "path": "aivm/cli/vm_creds.py"
+        },
+        {
+          "imported": "aivm.config_store.io",
+          "importer": "aivm.cli.vm_rename_request",
+          "occurrences": 1,
+          "path": "aivm/cli/vm_rename_request.py"
+        },
+        {
+          "imported": "aivm.config_store.vm_names",
+          "importer": "aivm.cli.vm_rename_request",
+          "occurrences": 1,
+          "path": "aivm/cli/vm_rename_request.py"
+        },
+        {
+          "imported": "aivm.config_store.io",
+          "importer": "aivm.cli.vm_update",
+          "occurrences": 1,
+          "path": "aivm/cli/vm_update.py"
         }
       ],
       "note": "",
@@ -2350,6 +2434,12 @@
         },
         {
           "imported": "aivm.config_store.io",
+          "importer": "aivm.legacy.pre_0_6_0.selection",
+          "occurrences": 1,
+          "path": "aivm/legacy/pre_0_6_0/selection.py"
+        },
+        {
+          "imported": "aivm.user_paths",
           "importer": "aivm.legacy.pre_0_6_0.selection",
           "occurrences": 1,
           "path": "aivm/legacy/pre_0_6_0/selection.py"
@@ -2761,6 +2851,12 @@
           "path": "aivm/credentials/providers.py"
         },
         {
+          "imported": "aivm.config_store.models",
+          "importer": "aivm.credentials.rename",
+          "occurrences": 1,
+          "path": "aivm/credentials/rename.py"
+        },
+        {
           "imported": "aivm.config_store",
           "importer": "aivm.credentials.service",
           "occurrences": 1,
@@ -2827,6 +2923,12 @@
           "importer": "aivm.credentials.guest",
           "occurrences": 2,
           "path": "aivm/credentials/guest.py"
+        },
+        {
+          "imported": "aivm.errors",
+          "importer": "aivm.credentials.guest_config",
+          "occurrences": 1,
+          "path": "aivm/credentials/guest_config.py"
         },
         {
           "imported": "aivm.errors",
@@ -2979,6 +3081,12 @@
           "importer": "aivm.vm.rename",
           "occurrences": 1,
           "path": "aivm/vm/rename.py"
+        },
+        {
+          "imported": "aivm.host_identity",
+          "importer": "aivm.vm.rename",
+          "occurrences": 1,
+          "path": "aivm/vm/rename.py"
         }
       ],
       "note": "",
@@ -3037,7 +3145,19 @@
           "path": "aivm/vm/deletion.py"
         },
         {
+          "imported": "aivm.attachments.persistent",
+          "importer": "aivm.vm.rename",
+          "occurrences": 1,
+          "path": "aivm/vm/rename.py"
+        },
+        {
           "imported": "aivm.attachments.persistent.manifest",
+          "importer": "aivm.vm.rename",
+          "occurrences": 1,
+          "path": "aivm/vm/rename.py"
+        },
+        {
+          "imported": "aivm.attachments.resolve",
           "importer": "aivm.vm.rename",
           "occurrences": 1,
           "path": "aivm/vm/rename.py"
@@ -3293,6 +3413,12 @@
           "importer": "aivm.vm.deletion",
           "occurrences": 1,
           "path": "aivm/vm/deletion.py"
+        },
+        {
+          "imported": "aivm.credentials.rename",
+          "importer": "aivm.vm.rename",
+          "occurrences": 1,
+          "path": "aivm/vm/rename.py"
         }
       ],
       "note": "",
@@ -3847,7 +3973,19 @@
           "path": "aivm/vm/rename.py"
         },
         {
+          "imported": "aivm.config_store.models",
+          "importer": "aivm.vm.rename",
+          "occurrences": 1,
+          "path": "aivm/vm/rename.py"
+        },
+        {
           "imported": "aivm.machine_store",
+          "importer": "aivm.vm.rename",
+          "occurrences": 1,
+          "path": "aivm/vm/rename.py"
+        },
+        {
+          "imported": "aivm.profile_store",
           "importer": "aivm.vm.rename",
           "occurrences": 1,
           "path": "aivm/vm/rename.py"
@@ -4116,6 +4254,12 @@
       "classification": "accepted",
       "from": "orchestration",
       "imports": [
+        {
+          "imported": "aivm.attachments.health",
+          "importer": "aivm.status",
+          "occurrences": 1,
+          "path": "aivm/status.py"
+        },
         {
           "imported": "aivm.attachments.ownership",
           "importer": "aivm.status",
@@ -4665,6 +4809,12 @@
           "importer": "aivm.config_store.resolve",
           "occurrences": 1,
           "path": "aivm/config_store/resolve.py"
+        },
+        {
+          "imported": "aivm.errors",
+          "importer": "aivm.config_store.vm_names",
+          "occurrences": 1,
+          "path": "aivm/config_store/vm_names.py"
         },
         {
           "imported": "aivm.errors",

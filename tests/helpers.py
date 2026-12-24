@@ -30,6 +30,7 @@ than growing options here.
 from __future__ import annotations
 
 import builtins
+import re
 from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
@@ -146,6 +147,10 @@ class FakeLog:
 
     def _log(self, level: str, fmt: str, *args: Any) -> None:
         if level in self._levels:
+            # CommandManager uses static Loguru color tags. Strip only the
+            # template tags, before interpolation, so literal argv text such
+            # as '<cyan>' remains intact (just like the real plain sink).
+            fmt = re.sub(r'</?(?:bold|cyan|green|yellow)>', '', fmt)
             self._messages.append(fmt.format(*args) if args else fmt)
 
     def trace(self, fmt: str = '', *args: Any, **kw: Any) -> None:

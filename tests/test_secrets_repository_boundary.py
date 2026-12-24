@@ -5,6 +5,9 @@ The independent distribution lives in ../aivm-secrets, not inside AIVM.
 from __future__ import annotations
 
 import ast
+import importlib.machinery
+import importlib.util
+import runpy
 from email.parser import Parser
 import subprocess
 import sys
@@ -12,6 +15,8 @@ import tarfile
 import tomllib
 import zipfile
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 AIVM = ROOT / 'aivm'
@@ -55,6 +60,66 @@ def test_aivm_has_no_new_cross_package_imports() -> None:
         relative = path.relative_to(ROOT).as_posix()
         assert relative in OPT_IN_ADAPTERS, (relative, names)
         assert names == {'aivm_secrets.errors'}, (relative, names)
+
+
+def test_aivm_never_names_the_key_destruction_verb() -> None:
+    """Only a direct issuer operator may request destruction of private keys.
+
+    Retain this AIVM-owned gate from the extraction-era broker purity tests.
+    """
+    found = []
+    for path in sorted(AIVM.rglob('*.py')):
+        tree = ast.parse(path.read_text(encoding='utf-8'))
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Constant)
+                and isinstance(node.value, str)
+                and 'prune-keys' in node.value
+            ):
+                found.append(f'{path.relative_to(ROOT)}:{node.lineno}')
+    assert found == []
+
+
+@pytest.mark.parametrize('installed', [False, True])
+@pytest.mark.parametrize('opt_in', [False, True])
+def test_secrets_collection_requires_explicit_opt_in(
+    monkeypatch: pytest.MonkeyPatch, installed: bool, opt_in: bool,
+) -> None:
+    """Test the actual conftest's collection policy without the broker."""
+    if opt_in:
+        monkeypatch.setenv('AIVM_TEST_SECRETS', '1')
+    else:
+        monkeypatch.delenv('AIVM_TEST_SECRETS', raising=False)
+
+    real_find_spec = importlib.util.find_spec
+
+    def find_spec(name, *args, **kwargs):
+        if name == 'aivm_secrets':
+            if installed:
+                return importlib.machinery.ModuleSpec(name, loader=None)
+            return None
+        return real_find_spec(name, *args, **kwargs)
+
+    monkeypatch.setattr(importlib.util, 'find_spec', find_spec)
+    state = runpy.run_path(str(ROOT / 'tests/conftest.py'))
+    ignored = {
+        Path(path).relative_to(ROOT / 'tests').as_posix()
+        for path in state['collect_ignore']
+    }
+    assert 'test_secrets_repository_boundary.py' not in ignored
+    # Broker-owned implementation tests are never part of ordinary discovery,
+    # even in the explicit AIVM integration suite.
+    assert {'test_secrets_purity.py', 'test_secrets_mutation.py',
+            'test_secrets_egress.py', 'test_secrets_presets.py'} <= ignored
+    for path in ('test_secrets_transport.py', 'test_cli_vm_identity.py',
+                 'test_secrets_guest_identity_csr.py', 'e2e/test_secrets.py',
+                 'test_secrets_identity_service.py'):
+        assert (path in ignored) == (not opt_in)
+    if opt_in and not installed:
+        with pytest.raises(pytest.UsageError, match='requires the separately installed'):
+            state['pytest_configure']()
+    else:
+        state['pytest_configure']()
 
 
 def test_aivm_core_install_has_no_secrets_requirements() -> None:

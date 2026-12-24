@@ -214,6 +214,7 @@ def _apply_fdguard_drift(
             ),
         ),
         sudo=False,
+        role='modify',
         check=True,
         capture=True,
         timeout=120,

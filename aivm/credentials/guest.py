@@ -46,12 +46,10 @@ def guest_credential_dir_relpath(cred_id: str) -> str:
 def _validated_entry_repository(cred: CredentialEntry) -> GitRepository:
     try:
         return validate_credential_identity(
-            vm_name=cred.vm_name,
             cred_id=cred.id,
             provider_host=cred.provider_host,
             owner=cred.owner,
             repository=cred.repository,
-            principal_id=cred.principal_id,
         )
     except CredentialValidationError as ex:
         from ..errors import AIVMError

@@ -2,7 +2,100 @@
 We [keep a changelog](https://keepachangelog.com/en/1.0.0/).
 We aim to adhere to [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
-## Version 0.6.2 - Unreleased
+## Version 0.6.3 - Unreleased
+
+### Invalid config recovery
+* Keep `aivm config edit|paths|show|lint`, `aivm vm edit` and `aivm status`
+  working when a store file is invalid. They name the bad file, still show the
+  healthy ones, and `status` and `lint` exit nonzero. Commands that act on a VM
+  still refuse an invalid store, now with a message instead of a traceback.
+* Validate after `aivm config edit` and `aivm vm edit`: report a bad edit at
+  once and offer to edit again, revert, or keep it.
+* Treat an edited VM name as a request to rename. When `name` or
+  `[vms.vm] name` disagrees with the fragment's filename, `aivm config edit`,
+  `aivm vm edit` and `aivm vm update` ask whether to rename the VM, then run
+  `aivm vm rename` or put the old name back. `--yes` does not confirm this.
+* Never save a partially loaded store, which would delete the skipped files.
+* Fix `aivm vm rename`: rename the disk and seed files that the domain XML is
+  repointed at, update the base-image path stored inside the disk, use sudo for
+  storage the caller cannot write, and update the caller's active VM.
+* Carry folder attachments and the caller's repository credentials through
+  `aivm vm rename`, instead of requiring them to be detached and revoked.
+  Another user's credentials still block it.
+* Check a rename completely before asking for approval, list every problem at
+  once, and reverse every step if one fails, up to and including the store
+  write.
+* Keep credential ids stable for the life of a grant. Renaming a VM that has
+  credentials moves the store to schema 15, which older builds refuse with a
+  request to upgrade.
+* Keep the recorded access identity when a renamed VM's record is saved, which
+  made `aivm vm up` fail after starting it, and never let one VM's identity
+  record replace another's.
+
+### Stale attachment cleanup
+* Add `aivm detach --missing` to list and detach every attachment of yours
+  whose host folder no longer exists. It always asks first, even with `--yes`.
+
+### Command effect classification
+* Resolve command roles at request creation. Tolerating a nonzero exit is
+  never evidence that a privileged command is read-only; unknown effects
+  default to modifying outside an explicitly declared intent. Audit implicit
+  call sites and retain the existing visibility and approval rules.
+
+### Compact operator transcript
+* Move numbered exit statuses to DEBUG. Keep concise nonzero observations
+  and actual failure diagnostics visible; persistent SSH/rsync retries
+  announce the next attempt and delay.
+* Defer successful routine local read-only probes in automatic plans to DEBUG,
+  including all-routine-read step headings. Keep complete approval and dry-run
+  previews, privileged and nonroutine commands, and nonzero observations
+  visible. Preserve numbered execution records and full diagnostics at -vv.
+* Distinguish step headings, concrete command lines, execution results, and
+  approval/preview notices using terminal colors without altering plain-text
+  transcripts or the existing verbosity policy.
+* Use concise INFO-level formatting while retaining diagnostic source locations
+  and timestamps at DEBUG/TRACE. Grouped steps preview concrete commands once,
+  then identify their execution and exit status by number; late or changed
+  commands remain visible. Preserve approval, privilege, and read-only command
+  visibility policy. Dry-run previews also include commands appended after an
+  earlier preview.
+
+### Steady-state foreground preparation
+* Inspect guest SSH-agent routing includes, derived public selectors, managed
+  configs and stale selector directories over a single SSH connection on the
+  healthy path. Retain live checks, the existing ordered repair and approval
+  path on drift, and separate forwarding verification. Incomplete inspection
+  results cannot establish readiness.
+
+### Attachment source inventory and diagnostics
+* Show saved lifecycle state and current host-source observations in the
+  folder inventory, distinguishing persistent identity drift, missing paths,
+  and inconclusive inspection from a matching source pin. Never infer guest
+  mount health from a host-source check.
+* Summarize unrelated degraded host replay diagnostics during foreground VM
+  startup and skipped restore paths, retaining per-path detail at -vv and
+  individual diagnostics for requested attachments and explicit maintenance.
+
+### Persistent attachment relocation and detach recovery
+* Scope persistent detach to its own host export and guest mount; unrelated
+  stale sources or pending detaches no longer trigger global reconciliation.
+* Preserve persisted source names and filesystem identity pins until explicit
+  reauthorization. An explicit attach can update a relocated active source
+  without duplicating its record; foreground code/SSH cannot silently repin it.
+* Detect bind mounts using kernel mount IDs from held file descriptors; verify
+  unmount completion and remove disabled token directories even when empty.
+* Preview the conditional persistent-root VM mapping without requesting an
+  unavailable `virsh dumpxml` result in dry-run mode.
+* Do not refresh NoCloud instance metadata or rebuild a VM's seed when
+  attaching a folder to a stopped VM. Reconcile the guest manifest and
+  helpers through the existing attached-session path instead; this avoids
+  rerunning per-instance SSH host-key initialization.
+* Accept existing guest symlink chains that resolve to the expected directory
+  without replacing them; retain literal matching for removal of derived links.
+* Explain trusted host-key verification before any known-hosts recovery.
+
+
+## Version 0.6.2 - Released 2026-11-17
 
 ### Garrett identity completion (experimental)
 * Add durable `write_durable` / `replace_durable` host file helpers (fsync the

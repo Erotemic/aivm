@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from ...config_store.io import split_source_paths
-from .paths import store_path
+from ...user_paths import user_app_dir
 
 
 def store_exists(path: Path) -> bool:
@@ -30,5 +30,8 @@ def selected_store_path(
         if explicit != machine_store_path:
             return explicit
         return None
-    candidate = store_path().expanduser().resolve()
+    # A read-only scope probe must not create the legacy config directory.
+    candidate = (
+        user_app_dir('aivm', 'config', ensure=False) / 'config.toml'
+    ).expanduser().resolve()
     return candidate if store_exists(candidate) else None

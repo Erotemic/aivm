@@ -201,6 +201,7 @@ class VMFdGuardCLI(_BaseCommand):
             res = mgr.run(
                 cmd,
                 sudo=False,
+                role='read' if action == 'status' else 'modify',
                 check=False,
                 capture=True,
                 timeout=int(args.timeout or 60),

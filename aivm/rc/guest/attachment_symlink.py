@@ -19,9 +19,26 @@ def inspect(link: Path, target: str) -> tuple[int, str]:
         return 10, ""
     if stat.S_ISLNK(info.st_mode):
         current = os.readlink(link)
-        if current == target:
-            return 0, ""
-        return 3, f"{link} is a symlink to {current} not {target}; skipping"
+        # This is only a read-only no-op decision, not an authorization or
+        # removal check. Never replace an existing symlink on the strength of
+        # resolution, and keep detach's literal ownership check separate.
+        try:
+            actual = link.resolve(strict=True)
+            expected = Path(target).resolve(strict=True)
+            if actual == expected and expected.is_dir():
+                return 0, ""
+        except FileNotFoundError:
+            # An exact link may intentionally precede its attachment mount.
+            # Do not report a conflict or attempt repair of that saved intent.
+            if current == target:
+                return 0, ""
+        except (OSError, RuntimeError):
+            # Cycles, inaccessible paths, etc. are not evidence of equivalence.
+            pass
+        return 3, (
+            f"{link} is a symlink to {current}, not a resolvable equivalent "
+            f"of {target}; skipping"
+        )
     if stat.S_ISDIR(info.st_mode):
         if not any(link.iterdir()):
             return 10, ""

@@ -13,7 +13,8 @@ from __future__ import annotations
 from collections.abc import Generator
 from contextlib import contextmanager
 import stat
-from dataclasses import dataclass
+import sys
+from dataclasses import dataclass, replace
 from pathlib import Path
 from types import TracebackType
 from typing import Any, Literal
@@ -22,6 +23,7 @@ import kwconf
 from loguru import logger as log
 
 from ..attachments.guest import _ensure_attachment_available_in_guest
+from ..attachments.health import inspect_attachment_source
 from ..attachments.ownership import (
     attachment_owner_for_context,
     require_attachment_mutation_permission,
@@ -74,6 +76,7 @@ from ..config_store import (
     AttachmentEntry,
     Store,
     find_attachment_for_vm,
+    find_attachments_for_vm,
     find_attachments_for_vm_path,
     load_store,
     remove_attachment,
@@ -98,7 +101,6 @@ from ..status import probe_vm_state
 from ..vm import (
     attach_vm_share,
     detach_vm_share,
-    refresh_cloud_init_seed_for_next_boot,
     vm_share_mappings,
 )
 from ..vm.drift import attachment_has_mapping as drift_attachment_has_mapping
@@ -571,6 +573,7 @@ def run_vm_attach(request: VMAttachRequest) -> int:
             owner_principal_id=attachment.owner_principal_id,
             mirror_home=attachment.mirror_home,
             source_identity=source_identity,
+            authorize_source_change=True,
         )
         if attachment.mode == ATTACHMENT_MODE_PERSISTENT:
             _sync_persistent_attachment_manifest_on_host(
@@ -602,8 +605,11 @@ def run_vm_attach(request: VMAttachRequest) -> int:
                 vm_running=vm_running,
                 only_guest_dst=attachment.guest_dst,
             )
-            if vm_defined and not vm_running:
-                refresh_cloud_init_seed_for_next_boot(cfg, dry_run=False)
+            # The seed is bootstrap state, not attachment state. The host
+            # export is staged above; the next attached session publishes the
+            # guest manifest and installs any missing replay infrastructure.
+            # Do not change NoCloud's instance-id on an existing VM: doing so
+            # can rerun first-boot modules and regenerate SSH host keys.
     if vm_running:
         _reconcile_attachment_in_running_guest(
             context, cfg_path, attachment, host_src, yes=bool(request.yes)
@@ -798,12 +804,15 @@ def _detach_persistent_attachment(
                 ip,
                 dry_run=False,
                 reconcile_host=False,
+                only_guest_dst=resolved.guest_dst,
             )
         _reconcile_persistent_host_binds(
-            cfg, cfg_path, dry_run=False, vm_running=vm_running
+            cfg, cfg_path, dry_run=False, vm_running=vm_running,
+            only_guest_dst=resolved.guest_dst,
         )
         records = _persistent_attachment_records_for_vm(cfg, cfg_path)
-        if not any(record.enabled for record in records):
+        # Other detaching records still need their own durable cleanup.
+        if len(records) == 1 and not records[0].enabled:
             _cleanup_persistent_host_replay_artifacts(
                 cfg, cfg_path, dry_run=False, force=True
             )
@@ -824,15 +833,13 @@ def _detach_persistent_attachment(
     _remove_attachment_record(cfg, cfg_path, attachment)
     # Refresh the unprivileged canonical manifest after finalizing the store.
     # Root replay artifacts were already removed while the detaching record
-    # still made this operation resumable. If other active records remain,
-    # keep their approved manifest and binds converged.
+    # still made this operation resumable when this was the last record.
+    # Otherwise only publish the new manifest: unrelated live exports must
+    # not be reconciled as a side effect of removing this record.
     _sync_persistent_attachment_manifest_on_host(cfg, cfg_path, dry_run=False)
     remaining = _persistent_attachment_records_for_vm(cfg, cfg_path)
-    if any(record.enabled for record in remaining):
+    if remaining:
         _sync_persistent_host_replay_manifest(cfg, cfg_path, dry_run=False)
-        _reconcile_persistent_host_binds(
-            cfg, cfg_path, dry_run=False, vm_running=vm_running
-        )
     return False
 
 
@@ -1069,6 +1076,78 @@ def run_vm_detach(request: VMDetachRequest) -> int:
         return _run_vm_detach_locked(request, host_src, context, cfg_path)
 
 
+def run_vm_detach_missing(request: VMDetachRequest) -> int:
+    """Detach every attachment of the caller's whose host folder is gone.
+
+    ``--yes`` does not answer the question. An unplugged drive or an unmounted
+    share is also reported as missing, and only the user can tell them apart.
+    """
+    context, cfg_path = resolve_context_for_code(
+        config_opt=request.config_opt,
+        vm_opt=request.vm_opt,
+        host_src=Path.cwd(),
+    )
+    vm_name = context.effective_cfg.vm.name
+    current_owner = attachment_owner_for_context(context, cfg_path)
+    missing = [
+        item
+        for item in find_attachments_for_vm(load_store(cfg_path), vm_name)
+        if inspect_attachment_source(item).health == 'missing'
+    ]
+    owned = [
+        item
+        for item in missing
+        if item.owner_principal_id in {'', current_owner}
+    ]
+    if len(owned) < len(missing):
+        print(
+            f'Leaving {len(missing) - len(owned)} missing folder(s) that '
+            'other users attached.'
+        )
+    if not owned:
+        print(f'No attached folders of yours are missing for VM {vm_name}.')
+        return 0
+    print(f'Attached to VM {vm_name}, but not found on this host:')
+    for item in owned:
+        print(
+            f'  - {item.host_path} (mode={item.mode}, access={item.access}, '
+            f'guest_dst={item.guest_dst or item.host_path})'
+        )
+    if request.dry_run:
+        print(f'DRYRUN: would ask to detach {len(owned)} folder(s).')
+        return 0
+    if not sys.stdin.isatty():
+        print(
+            'Not detaching without confirmation, which --yes does not give. '
+            'Run this in a terminal, or detach each path by name.',
+            file=sys.stderr,
+        )
+        return 1
+    print('A drive or network share that is not mounted also looks missing.')
+    try:
+        answer = input(f'Detach {len(owned)} folder(s)? [y/N]: ')
+    except EOFError:
+        answer = ''
+    if answer.strip().lower() not in {'y', 'yes'}:
+        print('Nothing was detached.')
+        return 1
+    status = 0
+    for item in owned:
+        # The question may have waited while a drive was mounted.
+        if inspect_attachment_source(item).health != 'missing':
+            print(f'Keeping {item.host_path}: it is no longer missing.')
+            continue
+        status = max(
+            status,
+            run_vm_detach(
+                replace(
+                    request, vm_opt=vm_name, host_src=Path(item.host_path)
+                )
+            ),
+        )
+    return status
+
+
 def _print_persistent_identity_refresh(
     report: PersistentSourceIdentityRefresh, *, dry_run: bool
 ) -> None:
@@ -1256,6 +1335,14 @@ class VMDetachCLI(_BaseCommand):
     host_src: str = kwconf.Value(
         '.', position=1, help='Host directory to detach.'
     )
+    missing: bool = kwconf.Flag(
+        False,
+        help=(
+            'Instead of one directory, detach all of your attachments whose '
+            'host folder no longer exists. Lists them and always asks, even '
+            'with --yes.'
+        ),
+    )
     dry_run: bool = kwconf.Flag(False, help='Print actions without running.')
     admin_override: bool = kwconf.Flag(
         False,
@@ -1269,17 +1356,28 @@ class VMDetachCLI(_BaseCommand):
     @classmethod
     def main(cls, argv: bool = True, **kwargs: Any) -> int:
         args = cls.cli(argv=argv, data=kwargs)
-        return run_vm_detach(
-            VMDetachRequest(
-                config_opt=args.config,
-                vm_opt=args.vm,
-                host_src=Path(args.host_src),
-                dry_run=bool(args.dry_run),
-                yes=bool(args.yes),
-                admin_override=bool(args.admin_override),
-                owner_principal=args.owner_principal,
-            )
+        request = VMDetachRequest(
+            config_opt=args.config,
+            vm_opt=args.vm,
+            host_src=Path(args.host_src),
+            dry_run=bool(args.dry_run),
+            yes=bool(args.yes),
+            admin_override=bool(args.admin_override),
+            owner_principal=args.owner_principal,
         )
+        if not args.missing:
+            return run_vm_detach(request)
+        if (
+            str(args.host_src) != '.'
+            or request.admin_override
+            or request.owner_principal
+        ):
+            raise AIVMError(
+                '--missing finds your own missing folders by itself. Do not '
+                'combine it with a directory, --admin_override or '
+                '--owner_principal.'
+            )
+        return run_vm_detach_missing(request)
 
 
 class VMPersistentHostReplayCLI(_BaseCommand):

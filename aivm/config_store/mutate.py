@@ -20,10 +20,9 @@ from .models import (
     NetworkEntry,
     PrincipalEntry,
     Store,
-    STORE_SCHEMA_VERSION,
     VMEntry,
 )
-from .parse import _norm_dir
+from .parse import _lexical_dir, _norm_dir
 
 
 def upsert_vm(reg: Store, cfg: AgentVMConfig) -> None:
@@ -63,7 +62,7 @@ def set_vm_credential_backend(
         raise KeyError(f'Unknown VM {vm_name!r}')
     matches[0].cfg.vm.credential_backend = normalized
     if reg.store_kind == 'machine' and normalized != 'auto':
-        reg.schema_version = max(reg.schema_version, STORE_SCHEMA_VERSION)
+        reg.schema_version = max(reg.schema_version, 14)
     return normalized
 
 
@@ -163,7 +162,11 @@ def upsert_attachment(
         if legacy and legacy not in seen:
             seen.add(legacy)
             paths.append(legacy)
-    norm = _norm_dir(host_path)
+    norm = (
+        _lexical_dir(host_path)
+        if mode == 'persistent' and source_dev > 0 and source_ino > 0
+        else _norm_dir(host_path)
+    )
     owner_principal_id = str(owner_principal_id or '').strip()
     mirror_home = normalize_mirror_home_policy(mirror_home)
     existing = [
@@ -205,13 +208,19 @@ def remove_attachment(
     vm_name: str,
     owner_principal_id: str | None = None,
 ) -> bool:
-    norm = _norm_dir(host_path)
+    norm = _lexical_dir(host_path)
     vm_name = str(vm_name).strip()
     owner = (
         None
         if owner_principal_id is None
         else str(owner_principal_id or '').strip()
     )
+    if not any(
+        a.host_path == norm and a.vm_name == vm_name
+        and (owner is None or a.owner_principal_id == owner)
+        for a in reg.attachments
+    ):
+        norm = _norm_dir(host_path)
     orig_n = len(reg.attachments)
     reg.attachments = [
         a
@@ -305,8 +314,16 @@ def remove_agent_credential(
     return len(reg.agent_credentials) != original
 
 def upsert_principal(reg: Store, principal: PrincipalEntry) -> None:
-    """Insert or replace one VM principal by stable id."""
-    existing = [item for item in reg.principals if item.id == principal.id]
+    """Insert or replace one VM principal by stable id.
+
+    Ids are unique only within a VM: a renamed VM keeps its ids, and a later
+    VM given its old name seeds the same ones.
+    """
+    existing = [
+        item
+        for item in reg.principals
+        if item.vm_name == principal.vm_name and item.id == principal.id
+    ]
     if existing:
         reg.principals[reg.principals.index(existing[0])] = principal
     else:

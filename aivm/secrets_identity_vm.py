@@ -130,7 +130,7 @@ def resolve_managed_identity(
             or current.guest_user != principal.guest_user):
         raise SecretsError('wrong_owner')
     domain_uuid = uuid_reader(vm_name)
-    binding = {
+    binding: dict[str, object] = {
         'schema': 1,
         'store': hashlib.sha256(os.fsencode(store_path)).hexdigest(),
         'vm': vm_name,

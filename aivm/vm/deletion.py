@@ -451,7 +451,8 @@ def _remove_tree(path: Path, *, label: str) -> None:
     )
 
 
-def _assert_no_mounts_below(path: Path) -> None:
+def mounts_below(path: Path) -> list[str]:
+    """Return mount targets at or beneath ``path``, or fail closed."""
     # ``--list`` is load-bearing: the default tree rendering prefixes every
     # non-root line with box-drawing glyphs (``├─``), which the path filter
     # below would silently discard, letting rm -rf proceed over live mounts.
@@ -491,7 +492,7 @@ def _assert_no_mounts_below(path: Path) -> None:
             and probe_detail.endswith('No such file or directory')
         )
         if confirmed_absent:
-            return
+            return []
         if probe.code != 0:
             raise AIVMError(
                 f'Could not inspect deletion root {path} after mount '
@@ -525,6 +526,11 @@ def _assert_no_mounts_below(path: Path) -> None:
         except ValueError:
             continue
         nested.append(raw)
+    return nested
+
+
+def _assert_no_mounts_below(path: Path) -> None:
+    nested = mounts_below(path)
     if nested:
         rendered = '\n'.join(f'  - {item}' for item in nested)
         raise AIVMError(

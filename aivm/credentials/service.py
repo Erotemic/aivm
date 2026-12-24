@@ -54,6 +54,7 @@ from .setup import require_credential_tools, require_supported_gh
 from .validation import (
     CredentialValidationError,
     credential_id,
+    unused_credential_id,
     validate_credential_identity,
     validate_metadata_text,
 )
@@ -99,12 +100,10 @@ def credential_title(vm_name: str, repo: GitRepository, cred_id: str) -> str:
 def entry_repository(entry: CredentialEntry) -> GitRepository:
     try:
         return validate_credential_identity(
-            vm_name=entry.vm_name,
             cred_id=entry.id,
             provider_host=entry.provider_host,
             owner=entry.owner,
             repository=entry.repository,
-            principal_id=entry.principal_id,
         )
     except CredentialValidationError as ex:
         raise AIVMError(str(ex)) from ex
@@ -117,6 +116,26 @@ def _credential_matches_repo(
         entry.provider_host.lower() == repo.host.lower()
         and entry.owner.lower() == repo.owner.lower()
         and entry.repository.lower() == repo.name.lower()
+    )
+
+
+def credential_id_for_grant(
+    store: Store, vm_name: str, repo: GitRepository, principal_id: str
+) -> str:
+    """Return the id already recorded for this grant, or one for a new grant."""
+    for item in store.credentials:
+        if (
+            item.vm_name == vm_name
+            and item.principal_id == principal_id
+            and _credential_matches_repo(item, repo)
+        ):
+            return item.id
+    return unused_credential_id(
+        credential_id,
+        vm_name,
+        repo.canonical,
+        principal_id,
+        {item.id for item in store.credentials},
     )
 
 
@@ -362,7 +381,7 @@ def grant_repository_credential(
     access = normalize_credential_access(access)
     write = access == CREDENTIAL_ACCESS_WRITE
     principal = str(principal_id or '').strip()
-    cred_id = credential_id(cfg.vm.name, repo.canonical, principal)
+    cred_id = credential_id_for_grant(store, cfg.vm.name, repo, principal)
     existing = find_credential(
         store,
         vm_name=cfg.vm.name,

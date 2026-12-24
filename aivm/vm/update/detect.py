@@ -117,6 +117,7 @@ def _vm_update_drift(
         dominfo = mgr.run(
             pin_locale(virsh_cmd('dominfo', cfg.vm.name)),
             sudo=False,
+            role='read',
             check=False,
             capture=True,
             summary=f'Inspect VM definition {cfg.vm.name} for update planning',
@@ -125,6 +126,7 @@ def _vm_update_drift(
             dominfo = mgr.run(
                 pin_locale(virsh_cmd('dominfo', cfg.vm.name)),
                 sudo=virsh_needs_sudo(),
+                role='read',
                 check=False,
                 capture=True,
                 summary=f'Inspect VM definition {cfg.vm.name} with sudo for update planning',
@@ -149,6 +151,7 @@ def _vm_update_drift(
         state_res = mgr.run(
             pin_locale(virsh_cmd('domstate', cfg.vm.name)),
             sudo=False,
+            role='read',
             check=False,
             capture=True,
         )
@@ -156,6 +159,7 @@ def _vm_update_drift(
             state_res = mgr.run(
                 pin_locale(virsh_cmd('domstate', cfg.vm.name)),
                 sudo=virsh_needs_sudo(),
+                role='read',
                 check=False,
                 capture=True,
             )
@@ -216,6 +220,7 @@ def _vm_update_drift(
         xml = mgr.run(
             virsh_cmd('dumpxml', cfg.vm.name),
             sudo=False,
+            role='read',
             check=False,
             capture=True,
             summary=f'Inspect VM XML for {cfg.vm.name} network details',
@@ -225,6 +230,7 @@ def _vm_update_drift(
             xml = mgr.run(
                 virsh_cmd('dumpxml', cfg.vm.name),
                 sudo=virsh_needs_sudo(),
+                role='read',
                 check=False,
                 capture=True,
                 summary=f'Inspect VM XML for {cfg.vm.name} network details with sudo',

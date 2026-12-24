@@ -145,9 +145,13 @@ disable_error_code = [
 ]
 
 [tool.ty]
-rules.import-not-found = "ignore"
 rules.unused-ignore-comment = "ignore"
 rules.unused-type-ignore-comment = "ignore"
+
+[tool.ty.analysis]
+# The experimental broker is an unpublished, optional sibling package.
+# Remove this exception when aivm-secrets is released and type-checked normally.
+allowed-unresolved-imports = ["aivm_secrets.**"]
 
 [tool.pytest]
 ini_options.addopts = "-p no:doctest --xdoctest --xdoctest-style=google --ignore-glob=setup.py --ignore-glob=dev --ignore-glob=docs --ignore-glob=submodules"

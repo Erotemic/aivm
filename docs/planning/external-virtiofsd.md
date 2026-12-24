@@ -1,18 +1,56 @@
-# Externally-managed virtiofsd backend
+# Future attachment backends: external virtiofsd and alternatives
 
 Written: 2026-07-02
-Status: design ready for implementation; not started
+Status: **proposal, not implemented** in the November 18 AIVM source. The
+external virtiofsd design below was the leading July 2026 direction, not an
+accepted deployment mechanism. Its service ownership, capabilities, and reboot
+behavior need renewed review for today's shared-machine runtime.
+
+**Canonical current implementation:** [attachment workflows](../source/workflows.rst)
+(`persistent`, `shared-root`, `direct-virtiofs`, `git`) and the
+[virtiofs guard](../source/virtiofs.rst). **Preserved design history:**
+[flexible folder sharing, v0.4](../history/flexible-folder-sharing-v0.4.md).
+
+## Current baseline and remaining choices
+
+The implementation already multiplexes many folders through one export in
+`persistent` (the default) or `shared-root`; only `direct-virtiofs` consumes
+one PCIe/virtiofs device per folder. `git` mode does not expose a live host
+filesystem and does not automatically synchronize uncommitted worktree files.
+The guest-side FD guard is implemented for the long-lived virtiofs cache/FD
+problem, but it is a mitigation rather than a file-handle-backed virtiofsd
+backend. The historical design's claim that there was no remedy except a VM
+restart is superseded by the guard and `aivm vm flush_caches`.
+
+The v0.4 [folder-sharing investigation](../history/flexible-folder-sharing-v0.4.md)
+considered these additional transport choices. They remain **alternatives**,
+not implemented modes or a commitment to support them:
+
+| Option | Potential advantage | Tradeoff still needing evaluation |
+| --- | --- | --- |
+| Guest-to-host SSHFS/SFTP | No per-folder PCIe devices; familiar live mount semantics | Secure host service/authentication, latency, permissions and failure recovery |
+| Git + explicit rsync/unison-style synchronization | No long-lived shared-root virtiofsd FD accumulation | Not live POSIX semantics; conflicts and ignored/uncommitted content need an explicit UX |
+| Host network file server (NFS/9p-like) | One network transport for many directories | Host service, network/firewall authority, and guest-root trust boundary |
+| Existing single-export bind-mount model | Already solves per-folder device capacity for trusted host operators | Host-side binds require privilege; virtiofsd inode retention remains a separate concern |
+
+Any new mode must preserve principal ownership, source identity checks,
+explicit backend selection, cross-user attachment replay, clear health reports,
+and a migration path for existing declarations. In particular, deciding
+whether backend choice belongs per attachment or per VM and how any new
+backend can honor non-sudo and cross-user access without silently broadening
+host privileges are still open questions. (`direct-virtiofs` itself already
+supports users without host sudo in the current workflow.)
 
 ## Problem
 
 libvirt currently owns the virtiofsd invocation for every `<filesystem
-type='mount'>` device aivm attaches. That single fact causes three
+type='mount'>` device aivm attaches. That single fact contributes to two
 independent limitations:
 
 1. **The EMFILE root cause cannot be fixed at the source.** Host virtiofsd
    holds one `O_PATH` fd per guest-cached inode and releases it only on
    guest inode eviction (see
-   `dev/devcheck/virtiofsd_emfile_case_report_2026_05_17.md`). The real
+   `dev/devcheck/virtiofsd-emfile/case_report_2026_05_17.md`). The real
    fix is virtiofsd's `--inode-file-handles=prefer` (file-handle-backed
    inodes, no persistent fd), but libvirt's `<filesystem>` XML exposes no
    way to pass it, and generated host-side wrapper scripts were tried and
@@ -24,7 +62,7 @@ independent limitations:
 2. **A wedged virtiofsd cannot be restarted without a VM restart.**
    libvirt supervises the daemon; aivm has no per-share lifecycle control.
 
-## Decided direction
+## Leading proposal (not approved for deployment)
 
 Run virtiofsd **outside** libvirt, owned by aivm as a per-share user
 systemd service, and connect it to the guest with libvirt's first-class
@@ -133,6 +171,22 @@ finally gets a lawful consumer.
   "run aivm vm restart_share".
 * Unit-file drift after aivm upgrade: hash comparison already covers it.
 
+## Shared-host and privilege questions to settle first
+
+The 2026 plan assumes a **per-user** systemd service controls virtiofsd, but
+AIVM now has a machine-owned VM and multiple independent host principals.
+One user's `$XDG_RUNTIME_DIR`/lingering user manager is not automatically a
+stable machine-wide VM resource. Before implementing the plan, specify who
+owns each daemon and socket, who may stop/restart it, and how other principals
+reconcile the same machine after reboot or user logout. Do not let a
+user-owned service become an unchecked host-path exposure path for another
+principal. Also validate whether a non-root user service can actually obtain
+`CAP_DAC_READ_SEARCH` in the chosen deployment; `AmbientCapabilities=` is
+not proof of effective file-handle mode.
+
+The original proposal below is retained as technical design detail, not as a
+claim these operating-system privileges or lifecycle mechanics are verified.
+
 ## Implementation plan (ordered, each step testable)
 
 1. `virtiofsd_service.py` with unit render + ensure/remove/status + unit
@@ -148,7 +202,9 @@ finally gets a lawful consumer.
    — attach with `backend=external`, write/read through the share, kill
    the daemon, `restart_share`, read again, then `vm update` migration
    from libvirt-backend to external on a live VM.
-8. Bake, then consider flipping the default and closing the fdguard
+8. Validate the chosen daemon ownership and socket access across two host
+   principals, host reboot, VM autostart, and a logged-out service owner.
+9. Bake, then consider flipping the default and closing the fdguard
    threshold down (file-handle mode should keep `fuse_inode` slab growth
    from mattering on the host side).
 
@@ -167,6 +223,19 @@ finally gets a lawful consumer.
    `backend=external` when the selected attachment path requires no host
    bind mount.
 6. The EMFILE reproduction from
-   `dev/devcheck/virtiofsd_emfile_case_report_2026_05_17.md` (updatedb
+   `dev/devcheck/virtiofsd-emfile/case_report_2026_05_17.md` (updatedb
    sweep over a large attached tree) does not grow host fd count when
    file-handle mode is active.
+
+## Backend-selection questions preserved from the v0.4 design
+
+- Should selection be global, per VM, or per attachment?
+- How should attachments migrate without unexpected host/guest content loss?
+- What performance and recovery bar is acceptable for editor/agent work?
+- What backend-specific health and source identity belong in `aivm status`?
+- How do privilege and ownership requirements differ between `direct-virtiofs`,
+  host bind mounts, user daemons, and a future central service?
+
+The complete earlier implementation reasoning, including the original bind
+flows and rejected approaches, remains in
+[the v0.4 historical design](../history/flexible-folder-sharing-v0.4.md).

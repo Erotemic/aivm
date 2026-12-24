@@ -62,6 +62,7 @@ from ..scoped_store import (
     resolve_store_scope,
 )
 from ..vm import create_or_start_vm
+from .domain import domain_is_defined
 
 if TYPE_CHECKING:
     from ..config_store import Store
@@ -438,7 +439,8 @@ def create_vm_from_defaults(
         cfg.firewall = type(net.firewall)(**asdict(net.firewall))
         cfg.network.name = net.name
 
-    # Check for existing VM
+    # A name in libvirt is not evidence that this store owns the domain.
+    # In particular, --force only permits replacing a *managed* VM entry.
     existing = find_vm(reg, cfg.vm.name)
     if existing is not None and not force:
         log.error(
@@ -446,6 +448,22 @@ def create_vm_from_defaults(
             'Use --force to overwrite. Or use a different name and try again'
         )
         return 1
+    if existing is None and not dry_run:
+        # Inspect before provisioning the network, firewall, or share root.
+        # If virsh is missing, this preflight may offer to install it, but
+        # it must never infer that a failed lookup means the domain is absent.
+        ensure_host_capability(
+            HostCapability.LIBVIRT_CLIENT, yes=yes, dry_run=False
+        )
+        if domain_is_defined(cfg.vm.name):
+            raise AIVMError(
+                f'A libvirt domain named {cfg.vm.name!r} already exists, '
+                f'but the config store {cfg_path} has no managed VM record '
+                'for it. Refusing to adopt, start, or overwrite the '
+                'unmanaged domain (including with --force). '
+                'Run `aivm config discover` for explicit review/import, '
+                'or choose a different VM name.'
+            )
 
     (
         initial_share_source_dir,

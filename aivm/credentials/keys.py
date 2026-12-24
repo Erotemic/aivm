@@ -121,6 +121,11 @@ def _require_managed_directory(path: Path, *, label: str) -> None:
         )
 
 
+def host_vm_data_dir(vm_name: str) -> Path:
+    """Return the caller's private data directory for one VM."""
+    return app_data_dir() / _safe_vm_name(vm_name)
+
+
 def host_credential_dir(vm_name: str, cred_id: str) -> Path:
     """Return a credential path after validating every managed ancestor."""
     try:

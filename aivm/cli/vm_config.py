@@ -6,8 +6,9 @@ from typing import Any
 
 import kwconf
 
+from ..scoped_store import resolve_store_scope
 from ._common import _BaseCommand
-from .config.edit import _edit_path, _resolve_config_edit_target
+from .config.edit import _edit_config_file, _resolve_config_edit_target
 
 
 class VMEditCLI(_BaseCommand):
@@ -31,5 +32,4 @@ class VMEditCLI(_BaseCommand):
             target='vm',
             name=str(args.vm or ''),
         )
-        _edit_path(path, args)
-        return 0
+        return _edit_config_file(path, resolve_store_scope(args.config), args)

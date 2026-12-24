@@ -260,3 +260,40 @@ regenerated the architecture docs per the tool's instruction; the
 edge diff is only the new cli/config_review -> vm.tpm imports. Code
 changes left uncommitted for review; only the resource-tally ledger
 was committed, separately.
+
+## 2026-12-21 14:34:40 -0500
+The user asked whether any command lists managed VM names in a machine-readable
+way; the answer was no — `aivm list` / `aivm vm list` are human-text only, and
+nothing else in the tree exposes names programmatically (closest escapes: the
+`vms/*.toml` fragments directly, or `virsh list --name`, which ignores AIVM
+ownership). They chose to add `--json` rather than a dedicated subcommand.
+
+Design: one shared implementation in `ListCLI` (`aivm/cli/main.py`);
+`VMListCLI` just forwards the flag. kwconf derives flag names from attribute
+names, so the field had to be named `json` to get the `--json` spelling —
+`args.json` vs the module-level `json` import coexist fine but read a little
+strangely; accepted as the only kwconf-native route. I refactored `main()` to
+build per-section record lists once and render either the human report or JSON
+from the same data, so the two views cannot drift. Only selected sections are
+built, so `--section vms` never pays for attachment source inspection. The JSON
+object carries `section`, `config_store`, `store_kind`, `trust_mode` (machine
+stores only, mirroring the human report), plus only the requested section keys
+(`vms`/`networks`/`folders`); with `--json`, stdout is exactly that object and
+nothing else, so it pipes cleanly into jq. Records are deliberately minimal
+(name/network/strict_firewall/access counts) — but note JSON output is a new
+scripting surface and those field names become a de facto contract if anyone
+builds on them; widening later is additive, renaming would not be.
+
+Verification: human output is byte-identical to HEAD for all four sections
+(diffed against a throwaway git worktree of the original module over the same
+fixture store); new `tests/test_cli_list_json.py` (5 tests) passes; the
+existing attachment-health ListCLI test and a 160-test CLI sweep pass; `ty`
+reports only the pre-existing `_common.py` Self diagnostic, confirmed present
+at HEAD. The user then confirmed the real thing on their host (machine store):
+`aivm vm list --json` returned their VM with `trust_mode` included.
+
+Risks I'm watching: none behaviorally — the human path is untouched by
+construction and the JSON path is new. What could break: if kwconf ever changes
+attribute-to-flag derivation, the `json` field name is the one place the CLI
+spelling depends on it. Confidence is high: the byte-diff plus the user's
+live host run cover both the old and new surfaces.

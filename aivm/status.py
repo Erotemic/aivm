@@ -14,11 +14,14 @@ from pathlib import Path
 from aivm.config_scopes import guest_transport_from_effective_cfg
 
 from .access_control import TRUST_MODE, access_ownership_summary
+from .attachments.health import inspect_attachment_source
 from .attachments.ownership import attachment_owner_label
 from .commands import CommandManager
 from .config import AgentVMConfig
 from .config_store import (
     AttachmentEntry,
+    InvalidConfigError,
+    diagnose_config_document,
     find_principals_for_vm,
     load_store,
 )
@@ -799,7 +802,7 @@ def render_status(
         report.check(
             True,
             'Attachment inventory',
-            f'{len(desired_attachments)} machine-wide record(s)',
+            f'{len(desired_attachments)} machine-wide record(s); host-source observations only',
             counted=False,
         )
         for attachment in desired_attachments:
@@ -808,7 +811,8 @@ def render_status(
                 f'owner={attachment_owner_label(reg, attachment.owner_principal_id)} '
                 f'host={attachment.host_path} '
                 f'guest={attachment.guest_dst or "(default)"} '
-                f'mode={attachment.mode} access={attachment.access}'
+                f'mode={attachment.mode} access={attachment.access} '
+                f'state={attachment.state} {inspect_attachment_source(attachment).describe()}'
             )
     else:
         report.check(
@@ -1073,8 +1077,21 @@ def render_global_status(store_cfg_path: Path) -> str:
     env = probe_runtime_environment()
     lines.append(status_line(env.ok, 'Runtime environment', env.detail))
 
-    reg = load_store(store_cfg_path)
-    lines.append(status_line(True, 'Config store', str(store_cfg_path)))
+    invalid = False
+    try:
+        reg = load_store(store_cfg_path)
+        lines.append(status_line(True, 'Config store', str(store_cfg_path)))
+    except InvalidConfigError as ex:
+        invalid = True
+        reg = diagnose_config_document(store_cfg_path).store
+        lines.append(
+            status_line(False, 'Config store', f'{store_cfg_path} is invalid')
+        )
+        lines.extend(f'  - {item}' for item in ex.problems)
+        lines.append(
+            f'  VM commands are unavailable until this is fixed. '
+            f'{ex.repair_hint}'
+        )
     if reg.store_kind == 'machine':
         active_identities = sum(
             1 for item in reg.principals if item.state in {'active', 'legacy'}
@@ -1096,7 +1113,7 @@ def render_global_status(store_cfg_path: Path) -> str:
         extra = '' if len(reg.vms) <= 8 else f' (+{len(reg.vms) - 8} more)'
         lines.append(f'- VM names: {vm_names}{extra}')
     if reg.attachments:
-        lines.append('- Attachment inventory:')
+        lines.append('- Attachment inventory (host-source observations only):')
         for item in sorted(
             reg.attachments,
             key=lambda item: (
@@ -1112,9 +1129,13 @@ def render_global_status(store_cfg_path: Path) -> str:
                 f'owner={attachment_owner_label(reg, item.owner_principal_id)} '
                 f'host={item.host_path} '
                 f'guest={item.guest_dst or "(default)"} '
-                f'mode={item.mode} access={item.access}'
+                f'mode={item.mode} access={item.access} '
+                f'state={item.state} {inspect_attachment_source(item).describe()}'
             )
 
+    if invalid:
+        lines.append('- Resources in invalid files are not listed.')
+        return '\n'.join(lines)
     lines.append('')
     lines.append('ℹ️ No VM context resolved for this directory.')
     lines.append(

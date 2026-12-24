@@ -31,9 +31,9 @@ from .config_store.fs_policy import (
     ensure_store_directory,
     exclusive_file_lock,
 )
-from .config_store.paths import app_data_path
 from .errors import AIVMError
 from .host_identity import current_host_identity
+from .user_paths import user_app_dir
 
 MACHINE_STORE_ROOT_ENV = 'AIVM_MACHINE_STORE_ROOT'
 
@@ -133,7 +133,9 @@ class MachineGroupMembershipState:
 
 def personal_machine_store_root() -> Path:
     """Return the user-owned machine-store root for an unshared host."""
-    return app_data_path('machine')
+    # Resolving a personal store must not create directories during a
+    # preview (or while simply deciding which config authority exists).
+    return user_app_dir('aivm', 'data', mode=0o700, ensure=False) / 'machine'
 
 
 def machine_root_is_shared(path: Path) -> bool:

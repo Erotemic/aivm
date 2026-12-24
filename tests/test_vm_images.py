@@ -269,8 +269,9 @@ def test_fetch_image_preview_uses_grouped_block_summaries(
     fetch_image(cfg, dry_run=False)
 
     assert 'Step: Fetch and verify base image' in messages
-    assert '  1. Create VM image directory' in messages
-    assert '  2. Remove stale partial image file' in messages
-    assert '  3. Download base image into staging file' in messages
-    assert '  4. Move staged base image into cache' in messages
-    assert '  5. Compute base image checksum' in messages
+    headings = [m.split('\n', 1)[0].removesuffix(' (read-only)') for m in messages]
+    assert '  [1] Create VM image directory' in headings
+    assert '  [2] Remove stale partial image file' in headings
+    assert '  [3] Download base image into staging file' in headings
+    assert '  [4] Move staged base image into cache' in headings
+    assert '  [5] Compute base image checksum' in headings

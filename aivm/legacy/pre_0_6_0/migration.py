@@ -1339,7 +1339,7 @@ def build_migration_plan(
             )
         )
 
-    machine_report = {
+    machine_report: dict[str, object] = {
         'schema_version': target.schema_version,
         'store_kind': target.store_kind,
         'defaults_present': target.defaults is not None,

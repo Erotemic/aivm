@@ -157,7 +157,7 @@ def _run_guest_root_script(
     summary: str,
     detail: str,
     dry_run: bool,
-    role: CommandRole | None = None,
+    role: CommandRole = 'modify',
     check: bool = True,
     allowed_exit_codes: tuple[int, ...] = (0,),
 ) -> CommandResult | None:
@@ -230,7 +230,7 @@ def _run_guest_ssh_script_with_retry(
     summary: str,
     detail: str,
     dry_run: bool,
-    role: CommandRole | None = None,
+    role: CommandRole = 'modify',
     check: bool = True,
     allowed_exit_codes: tuple[int, ...] = (0,),
     connect_timeout_s: int = 15,
@@ -281,14 +281,16 @@ def _run_guest_ssh_script_with_retry(
         if attempt < retries and _is_transient_ssh_transport_failure(
             transport_error
         ):
+            delay = min(2 * (attempt + 1), 6)
             log.warning(
-                ('Transient SSH failure while {} (attempt {}/{}): {}'),
+                'Transient SSH failure: {}. Retrying in {}s (attempt {}/{}): {}',
                 summary,
-                attempt + 1,
+                delay,
+                attempt + 2,
                 retries + 1,
                 stderr or stdout or f'code={code}',
             )
-            time.sleep(min(2 * (attempt + 1), 6))
+            time.sleep(delay)
             continue
         if check:
             raise CommandError(cmd, CommandResult(code, stdout, stderr))
@@ -332,14 +334,16 @@ def _run_rsync_with_retry(
         if attempt < retries and _is_transient_ssh_transport_failure(
             transport_error
         ):
+            delay = min(2 * (attempt + 1), 6)
             log.warning(
-                ('Transient rsync failure while {} (attempt {}/{}): {}'),
+                'Transient rsync failure: {}. Retrying in {}s (attempt {}/{}): {}',
                 summary,
-                attempt + 1,
+                delay,
+                attempt + 2,
                 retries + 1,
                 stderr or stdout or f'code={code}',
             )
-            time.sleep(min(2 * (attempt + 1), 6))
+            time.sleep(delay)
             continue
         if check:
             raise CommandError(cmd, CommandResult(code, stdout, stderr))

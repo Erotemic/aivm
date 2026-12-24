@@ -128,7 +128,12 @@ class PrincipalEntry:
 # store may be edited by several aivm versions; parse refuses machine
 # documents newer than this so an older build cannot silently re-render the
 # store and drop fields a newer principal wrote.
-STORE_SCHEMA_VERSION = 14
+STORE_SCHEMA_VERSION = 15
+
+# Records on a renamed VM keep the credential ids they were created with.
+# Builds before this schema recompute ids from the VM name and would report
+# the store as corrupt instead of asking for an upgrade.
+STABLE_CREDENTIAL_ID_SCHEMA_VERSION = 15
 
 
 @compatibility_surface
@@ -152,3 +157,6 @@ class Store:
     # It is deliberately excluded from repr/equality and never serialized.
     _source_path: str = field(default='', repr=False, compare=False)
     _source_fingerprint: str = field(default='', repr=False, compare=False)
+    # Set when invalid fragments were left out of this store. Saving it would
+    # delete them, so every save path refuses.
+    _incomplete: bool = field(default=False, repr=False, compare=False)

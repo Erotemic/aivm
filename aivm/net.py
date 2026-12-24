@@ -29,7 +29,7 @@ def _route_overlap(target_cidr: str) -> str | None:
         return None
     try:
         res = CommandManager.current().run(
-            ['ip', '-4', 'route', 'show'], check=True, capture=True
+            ['ip', '-4', 'route', 'show'], role='read', check=True, capture=True
         )
     except Exception as ex:
         log.warning('Unable to inspect routes for overlap checks: {}', ex)

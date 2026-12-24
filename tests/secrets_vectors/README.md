@@ -5,7 +5,7 @@ statement of what the secret-use kernel accepts, refuses and emits. The Python
 reference replays them in `tests/test_secrets_vectors.py`; the planned Rust
 kernel and its Lean extraction must produce the same answers **from these
 same files**, which is the P1 exit criterion in
-`docs/planning/aivm-secrets-design.md`.
+`../aivm-secrets/docs/planning/aivm-secrets-design.md`.
 
 | File | What it fixes | Theorems |
 | --- | --- | --- |
@@ -101,7 +101,7 @@ byte-identical.
 After the freeze, version 1 files change only to add cases. A change to an
 existing expectation is then a protocol change: it needs a new version
 directory, an entry in the changelog, and a review of the affected theorem in
-`docs/planning/aivm-secrets-formal-assurance.md`.
+`../aivm-secrets/docs/planning/aivm-secrets-formal-assurance.md`.
 
 ## Garrett identity corpora
 

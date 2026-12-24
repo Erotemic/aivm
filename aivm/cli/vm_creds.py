@@ -50,6 +50,7 @@ from ..credentials.schema import (
 )
 from ..credentials.service import (
     abandon_repository_credential,
+    credential_id_for_grant,
     describe_unregistered_credential,
     entry_repository,
     grant_repository_credential,
@@ -68,7 +69,6 @@ from ..credentials.setup import (
 )
 from ..credentials.validation import (
     CredentialValidationError,
-    credential_id,
     validate_provider_host,
 )
 from ..errors import AIVMError, CommandControlError
@@ -869,9 +869,13 @@ class VMCredsAddCLI(_BaseCommand):
         kind = providers.kind_for_provider(resolved_provider)
         access = normalize_credential_access(args.access)
         cred_id = (
-            agent.agent_credential_id(cfg.vm.name, repo.canonical, principal_id)
+            agent.agent_credential_id_for_grant(
+                store, cfg.vm.name, repo, principal_id
+            )
             if choice.backend == CREDENTIAL_BACKEND_SSH_AGENT
-            else credential_id(cfg.vm.name, repo.canonical, principal_id)
+            else credential_id_for_grant(
+                store, cfg.vm.name, repo, principal_id
+            )
         )
         if args.dry_run:
             print('Repository credential grant')

@@ -19,16 +19,16 @@
     "non_committing_work": "requires_reconcile",
     "compaction_usage": "measured_signals_only_when_runtime_omits_usage"
   },
-  "through": "2026-10-21T21:28:26.990864+00:00",
-  "ledger_rows": 31,
-  "commits_accounted": 25,
-  "turns": 1754,
+  "through": "2026-12-21T19:37:48.458638+00:00",
+  "ledger_rows": 34,
+  "commits_accounted": 28,
+  "turns": 1816,
   "tokens": {
-    "input": 3895952,
+    "input": 4062824,
     "cache_write": 3099778,
-    "cache_read": 396638234,
-    "output": 1552850,
-    "billable_input": 403633964
+    "cache_read": 399672614,
+    "output": 1593715,
+    "billable_input": 406835216
   },
   "by_model": {
     "gpt-5.3-codex": {
@@ -68,32 +68,44 @@
       "output": 0
     },
     "gpt-6.1-sol": {
-      "input": 1084471,
+      "input": 1208422,
       "cache_write": 0,
-      "cache_read": 48153344,
-      "output": 207936
+      "cache_read": 48408320,
+      "output": 208475
+    },
+    "litellm/qwen-gpu1": {
+      "input": 42921,
+      "cache_write": 0,
+      "cache_read": 2779404,
+      "output": 40326
     }
   },
   "by_activity": {
     "unlabeled": {
-      "input": 3895952,
+      "input": 4062824,
       "cache_write": 3099778,
-      "cache_read": 396638234,
-      "output": 1552850
+      "cache_read": 399672614,
+      "output": 1593715
     }
   },
   "by_agent": {
     "codex": {
-      "input": 3893443,
+      "input": 4017394,
       "cache_write": 0,
-      "cache_read": 121300480,
-      "output": 452057
+      "cache_read": 121555456,
+      "output": 452596
     },
     "claude-code": {
       "input": 2509,
       "cache_write": 3099778,
       "cache_read": 275337754,
       "output": 1100793
+    },
+    "pi": {
+      "input": 42921,
+      "cache_write": 0,
+      "cache_read": 2779404,
+      "output": 40326
     }
   },
   "server_tool_calls": {
@@ -101,7 +113,7 @@
     "web_fetch": 0
   },
   "time": {
-    "wall_clock_s": 207574.8
+    "wall_clock_s": 709072.2
   },
   "compaction_signals": {
     "events": 2,

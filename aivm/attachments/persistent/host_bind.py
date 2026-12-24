@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import stat
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -150,8 +151,19 @@ def _approved_binds_already_applied(
             return False
         token = str(record.get('shared_root_token') or '')
         if not bool(record.get('enabled', True)):
-            if only_guest_dst and token and token in mounted:
-                return False
+            if token:
+                # Removal must quarantine even an unmounted token
+                # directory, not leave an empty export visible to the guest.
+                try:
+                    (export_root / token).lstat()
+                except FileNotFoundError:
+                    pass
+                except OSError:
+                    return False
+                else:
+                    return False
+                if token in mounted:
+                    return False
             continue
         if not token:
             return False
@@ -203,7 +215,8 @@ def _mounted_child_names(
     with the export root -- both on the host root filesystem, which is the
     normal AIVM layout -- produces no such change. It reports False for a
     perfectly live bind. The privileged replay helper already consults the
-    real table via ``mountpoint(1)``; this is the unprivileged equivalent.
+    kernel mount IDs through held descriptors; this is the path-based,
+    unprivileged equivalent.
 
     Returns None when the table cannot be read, which every caller must
     treat as "assume there is work to do".
@@ -351,7 +364,7 @@ def _requested_persistent_export_is_ready(
         )
         if len(desired) != 1 or not desired[0].enabled:
             return False
-        expected = asdict(desired[0])
+        expected: dict[str, object] = {**asdict(desired[0])}
         # JSON turns the canonical tuple of aliases into a list.
         expected['host_lexical_paths'] = list(desired[0].host_lexical_paths)
         if approved_records != [expected]:
@@ -373,8 +386,15 @@ def _run_persistent_host_replay(
     prune_stale: bool = True,
     only_guest_dst: str = '',
     preserve_live_binds: bool = False,
+    summarize_tokens: frozenset[str] = frozenset(),
 ) -> tuple[tuple[str, str, str], ...]:
-    """Apply the approved manifest through the privileged pinned-FD helper."""
+    """Apply the approved manifest through the privileged pinned-FD helper.
+
+    ``summarize_tokens`` affects diagnostics only, never replay scope. A cold
+    foreground session still needs full host replay, but unrelated degraded
+    sources need not each occupy a warning line. Explicit maintenance and
+    scoped replay keep all diagnostics visible.
+    """
     if (
         not dry_run
         and preserve_live_binds
@@ -451,9 +471,19 @@ def _run_persistent_host_replay(
             'Persistent host replay reported degraded source state without '
             'identifying the affected attachment.'
         )
+    unrelated = 0
     for token, source_dir, detail in unavailable:
+        aggregate = (
+            result.code == PERSISTENT_REPLAY_DEGRADED_EXIT
+            and token in summarize_tokens
+            and not only_guest_dst
+            and not preserve_live_binds
+        )
+        emit = log.debug if aggregate else log.warning
+        if aggregate:
+            unrelated += 1
         if preserve_live_binds:
-            log.warning(
+            emit(
                 'Persistent attachment could not be reconciled without '
                 'disturbing live state; existing export was left untouched '
                 'when present: source={} token={} detail={}',
@@ -462,7 +492,7 @@ def _run_persistent_host_replay(
                 detail,
             )
         else:
-            log.warning(
+            emit(
                 'Persistent attachment source is unavailable or no longer '
                 'matches its approved identity; left unmounted: source={} '
                 'token={} detail={}',
@@ -470,12 +500,29 @@ def _run_persistent_host_replay(
                 token,
                 detail,
             )
-    if unavailable and not preserve_live_binds:
+    if unrelated:
+        log.warning(
+            'VM {}: {} unrelated persistent host export(s) could not be '
+            'replayed and were left unmounted. Review: {} (full details at -vv).',
+            cfg.vm.name,
+            unrelated,
+            shlex.join([
+                'aivm', 'list', '--section', 'folders', '--config', str(cfg_path),
+            ]),
+        )
+    if unavailable and not preserve_live_binds and not summarize_tokens:
         log.warning(
             'To accept the filesystem objects currently present at your saved '
             'paths, review and run: aivm vm persistent-host-replay --vm {} '
             '--trust_current_paths',
             cfg.vm.name,
+        )
+    elif unavailable and not preserve_live_binds and not unrelated:
+        log.warning(
+            'Review saved attachment sources before reauthorizing any identity: {}',
+            shlex.join([
+                'aivm', 'list', '--section', 'folders', '--config', str(cfg_path),
+            ]),
         )
     return unavailable
 
@@ -595,12 +642,23 @@ def _reconcile_persistent_host_exports(
     dry_run: bool,
     only_guest_dst: str = '',
     preserve_live_binds: bool = False,
+    foreground_token: str = '',
 ) -> _HostExportReconcileResult:
     """Converge descriptor-pinned host exports without touching VM state."""
     records = manifest._persistent_attachment_records_for_vm(
         cfg,
         cfg_path,
-        only_guest_dst=(only_guest_dst if preserve_live_binds else ''),
+        only_guest_dst=only_guest_dst,
+    )
+    # Aggregate only evidence about known *other* enabled records. If the
+    # foreground record cannot be identified, preserve the full diagnostics.
+    enabled_tokens = frozenset(
+        record.shared_root_token for record in records if record.enabled
+    )
+    summarize_tokens = (
+        enabled_tokens - {foreground_token}
+        if foreground_token in enabled_tokens and not only_guest_dst
+        else frozenset()
     )
     unavailable: tuple[tuple[str, str, str], ...] = ()
     if records or manifest._persistent_host_replay_state_needed(cfg, cfg_path):
@@ -611,6 +669,7 @@ def _reconcile_persistent_host_exports(
             prune_stale=not bool(only_guest_dst),
             only_guest_dst=only_guest_dst,
             preserve_live_binds=preserve_live_binds,
+            summarize_tokens=summarize_tokens,
         )
     return _HostExportReconcileResult(
         unavailable=unavailable,
@@ -655,6 +714,15 @@ def _ensure_persistent_root_vm_mapping(
 ) -> None:
     source = str(_persistent_root_host_dir(cfg))
     tag = PERSISTENT_ROOT_VIRTIOFS_TAG
+    if dry_run:
+        # CommandManager deliberately does not fabricate results for reads in
+        # dry-run mode. Describe the conditional mapping without a dumpxml
+        # result or an attempted mutation.
+        print(
+            f'DRYRUN: would inspect VM {cfg.vm.name} and ensure virtiofs '
+            f'mapping {source} -> {tag} if missing'
+        )
+        return
     # vm_share_mappings escalates to sudo internally only when the
     # unprivileged read fails, so one call covers both cases.
     mappings = vm_share_mappings(cfg, use_sudo=True)

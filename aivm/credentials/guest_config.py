@@ -13,8 +13,9 @@ from pathlib import Path
 
 from aivm.config_scopes import guest_transport_from_effective_cfg
 
-from ..commands import CommandExecution, CommandManager, CommandResult
+from ..commands import CommandExecution, CommandManager, CommandResult, Elided
 from ..config import AgentVMConfig
+from ..errors import AIVMError
 from ..runtime import (
     require_ssh_identity,
     ssh_base_args,
@@ -22,6 +23,10 @@ from ..runtime import (
 )
 
 _SSH_INCLUDE = 'Include ~/.ssh/aivm.d/*.conf'
+_CHECK_FRAME = 'AIVM-GUEST-CHECKS-V1:'
+# Keep the generated remote command well below Linux's per-argument limit,
+# including SSH's remote shell invocation. Large inventories use serial checks.
+_MAX_BATCH_BYTES = 64 * 1024
 
 
 def guest_ssh_command(
@@ -110,6 +115,67 @@ def run_guest(
     ).result()
 
 
+def inspect_guest_checks(
+    cfg: AgentVMConfig,
+    ip: str,
+    *,
+    checks: tuple[str, ...],
+    manager: CommandManager,
+) -> tuple[bool, ...] | None:
+    """Run read-only shell checks over one SSH connection.
+
+    Each check runs in its own shell so ``exit``, variables and ``set -e``
+    retain their standalone semantics. A completed nonzero check is not a
+    successful observation. Missing, duplicate or malformed replies and SSH
+    failures abort inspection, rather than authorizing a repair. ``None``
+    means the command would be too large and should be inspected serially.
+    """
+    if not checks:
+        return ()
+    commands = ['set -eu; statuses="";']
+    for check_script in checks:
+        commands.append(
+            f'if sh -c {shlex.quote(check_script)}; '
+            'then statuses="$statuses ok"; '
+            'else statuses="$statuses drift"; fi;'
+        )
+    commands.append(f'printf "{_CHECK_FRAME}%s\\n" "$statuses"')
+    script = ' '.join(commands)
+    if len(script.encode('utf-8')) > _MAX_BATCH_BYTES:
+        return None
+    result = run_guest(
+        cfg,
+        ip,
+        script=Elided(script, 'guest credential routing inspection script'),
+        manager=manager,
+        role='read',
+        summary=f'Inspect guest credential routing ({len(checks)} checks)',
+        check=False,
+    )
+    if result.code != 0:
+        raise AIVMError(
+            'Guest credential routing inspection failed '
+            f'(exit {result.code}); retry after checking SSH connectivity.'
+        )
+    # Shell startup chatter is not a check result. Require exactly one complete
+    # frame and reject partial/duplicate frames instead of guessing at drift.
+    frames = [
+        line.removeprefix(_CHECK_FRAME)
+        for line in result.stdout.splitlines()
+        if line.startswith(_CHECK_FRAME)
+    ]
+    if len(frames) == 1:
+        statuses = frames[0].split()
+        if len(statuses) == len(checks) and all(
+            status in {'ok', 'drift'} for status in statuses
+        ):
+            return tuple(status == 'ok' for status in statuses)
+    raise AIVMError(
+        'Guest credential routing inspection returned an invalid result; '
+        'retry with -vv to inspect the SSH command.'
+    )
+
+
 def install_guest_file(
     cfg: AgentVMConfig,
     ip: str,
@@ -142,6 +208,22 @@ def install_guest_file(
     )
 
 
+def guest_file_check_script(*, relpath: str, text: str, mode: str) -> str:
+    """Inspect a derived guest file's content and mode without changing it."""
+    rel_q = shlex.quote(relpath)
+    mode_q = shlex.quote(mode)
+    digest = hashlib.sha256(text.encode('utf-8')).hexdigest()
+    digest_q = shlex.quote(digest)
+    return (
+        'set -eu; '
+        f'target="$HOME"/{rel_q}; '
+        '[ -f "$target" ] || exit 1; '
+        f'[ "$(stat -c %a "$target")" = {mode_q} ] || exit 1; '
+        f'printf "%s  %s\n" {digest_q} "$target" '
+        '| sha256sum --check --status -'
+    )
+
+
 def install_guest_file_if_changed(
     cfg: AgentVMConfig,
     ip: str,
@@ -153,17 +235,8 @@ def install_guest_file_if_changed(
     label: str,
 ) -> bool:
     """Install one derived guest file when its content or mode drifts."""
-    rel_q = shlex.quote(relpath)
-    mode_q = shlex.quote(mode)
-    digest = hashlib.sha256(text.encode('utf-8')).hexdigest()
-    digest_q = shlex.quote(digest)
-    check_script = (
-        'set -eu; '
-        f'target="$HOME"/{rel_q}; '
-        '[ -f "$target" ] || exit 1; '
-        f'[ "$(stat -c %a "$target")" = {mode_q} ] || exit 1; '
-        f'printf "%s  %s\n" {digest_q} "$target" '
-        '| sha256sum --check --status -'
+    check_script = guest_file_check_script(
+        relpath=relpath, text=text, mode=mode,
     )
     check = run_guest(
         cfg,
@@ -188,6 +261,19 @@ def install_guest_file_if_changed(
     return True
 
 
+def guest_managed_includes_check_script(*, git_include: str) -> str:
+    """Inspect the shared SSH include and the subsystem's own Git include."""
+    ssh_include_q = shlex.quote(_SSH_INCLUDE)
+    git_include_q = shlex.quote(git_include)
+    return (
+        'set -eu; '
+        'ssh_config="$HOME/.ssh/config"; '
+        f'grep -Fqx {ssh_include_q} "$ssh_config" 2>/dev/null; '
+        'git config --global --get-all include.path 2>/dev/null '
+        f'| grep -Fqx {git_include_q}'
+    )
+
+
 def ensure_guest_managed_includes(
     cfg: AgentVMConfig,
     ip: str,
@@ -200,15 +286,7 @@ def ensure_guest_managed_includes(
     SSH uses the shared ``~/.ssh/aivm.d/*.conf`` wildcard, while each
     credential subsystem owns a distinct Git include file.
     """
-    ssh_include_q = shlex.quote(_SSH_INCLUDE)
-    git_include_q = shlex.quote(git_include)
-    check_script = (
-        'set -eu; '
-        'ssh_config="$HOME/.ssh/config"; '
-        f'grep -Fqx {ssh_include_q} "$ssh_config" 2>/dev/null; '
-        'git config --global --get-all include.path 2>/dev/null '
-        f'| grep -Fqx {git_include_q}'
-    )
+    check_script = guest_managed_includes_check_script(git_include=git_include)
     ready = run_guest(
         cfg,
         ip,
@@ -220,6 +298,8 @@ def ensure_guest_managed_includes(
     )
     if ready.code == 0:
         return
+    ssh_include_q = shlex.quote(_SSH_INCLUDE)
+    git_include_q = shlex.quote(git_include)
     script = (
         'set -eu; umask 077; '
         'mkdir -p "$HOME/.ssh/aivm.d" "$HOME/.config/aivm"; '

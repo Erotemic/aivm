@@ -103,8 +103,10 @@ def detect_ssh_identity() -> tuple[str, str]:
         return ident, pub
     if which('ssh'):
         try:
+            # OpenSSH can execute configured Match exec commands even with -G.
             res = CommandManager.current().run(
-                ['ssh', '-G', 'unknown@doesnt.exist'], check=True, capture=True
+                ['ssh', '-G', 'unknown@doesnt.exist'],
+                role='modify', check=True, capture=True,
             )
             for line in res.stdout.splitlines():
                 parts = line.strip().split()
@@ -210,7 +212,7 @@ def existing_ipv4_routes() -> list[ipaddress.IPv4Network]:
         return []
     try:
         res = CommandManager.current().run(
-            ['ip', '-4', 'route', 'show'], check=True, capture=True
+            ['ip', '-4', 'route', 'show'], role='read', check=True, capture=True
         )
     except Exception as ex:
         log.warning('Failed to inspect host routes: {}', ex)

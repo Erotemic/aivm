@@ -41,7 +41,7 @@ from ..vm.create_ops import create_vm_from_defaults
 from ..vm.deletion import complete_missing_vm_deletion, delete_managed_vm
 from ..vm.guest_tools import GUEST_TOOL_REGISTRY
 from ..vm.provision import provision_guest_requirements
-from ..vm.rename import rename_managed_vm, validate_vm_name
+from ..vm.rename import check_rename, rename_managed_vm
 from ..vm.tpm import TpmChoice
 from ._common import _BaseCommand
 
@@ -183,7 +183,10 @@ class VMCreateCLI(_BaseCommand):
     force: bool = kwconf.Flag(
         False,
         short_alias=['f'],
-        help='Overwrite existing VM entry and recreate VM definition if present.',
+        help=(
+            'Recreate a VM recorded in this store; never adopt an unmanaged '
+            'libvirt domain.'
+        ),
     )
     dry_run: bool = kwconf.Flag(
         False, short_alias=['n'], help='Print actions without running.'
@@ -370,6 +373,10 @@ class VMListCLI(_BaseCommand):
         'vms',
         help='One of: all, vms, networks, folders (default: vms).',
     )
+    json: bool = kwconf.Flag(
+        False,
+        help='Emit machine-readable JSON instead of the human-readable report.',
+    )
 
     @classmethod
     def main(cls, argv: bool = True, **kwargs: Any) -> int:
@@ -377,7 +384,10 @@ class VMListCLI(_BaseCommand):
         from .main import ListCLI
 
         return ListCLI.main(
-            argv=False, section=args.section, config=args.config
+            argv=False,
+            section=args.section,
+            config=args.config,
+            json=args.json,
         )
 
 
@@ -399,22 +409,27 @@ class VMRenameCLI(_BaseCommand):
         args = cls.cli(argv=argv, data=kwargs)
         cfg, cfg_path = load_cfg_with_path(args.config, vm_opt=args.vm)
         scope = resolve_store_scope(str(cfg_path))
-        new_name = validate_vm_name(str(args.to or ''))
+        if args.dry_run:
+            # A dry-run manager skips reads too, but the preview is made of
+            # them. rename_managed_vm returns before its first change.
+            CommandManager.current().dry_run = False
+            rename_managed_vm(
+                scope, cfg, cfg_path, str(args.to or ''), dry_run=True
+            )
+            return 0
+        # Before asking for approval: do not ask about work that cannot run.
+        new_name = check_rename(scope, cfg, cfg_path, str(args.to or ''))
         announce_vm_machine_impact(cfg_path, cfg.vm.name, action='rename')
         mgr = CommandManager.current()
         with mgr.approved_action(
             purpose=(
                 f'Rename VM {cfg.vm.name} to {new_name}: move its storage '
-                'tree, machine state, and bootstrap identity, rename the '
-                'libvirt domain and repoint its storage paths, then rewrite '
-                'every store record naming it.'
+                'tree, machine state, bootstrap identity, and your deploy '
+                'keys, unmount its host-side attachment binds until the next '
+                '`aivm vm up`, rename the libvirt domain and repoint its '
+                'storage paths, rewrite every store record naming it, then '
+                'replace its attachment replay service.'
             )
         ):
-            rename_managed_vm(
-                scope,
-                cfg,
-                cfg_path,
-                new_name,
-                dry_run=args.dry_run,
-            )
+            rename_managed_vm(scope, cfg, cfg_path, new_name)
         return 0

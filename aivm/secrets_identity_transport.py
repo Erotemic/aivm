@@ -953,8 +953,10 @@ def run_bound_secrets_ssh(
             return resolve_managed_identity(context, store, **lookup) == bound
         threading.Thread(target=_watch_identity,
                          args=(broker, authorized, done), daemon=True).start()
-        return manager.run(forwarded, sudo=False, user_driven=True,
-                           check=False, capture=False)
+        return manager.run(
+            forwarded, sudo=False, user_driven=True, role='modify',
+            check=False, capture=False,
+        )
     finally:
         done.set()
         # Both credential-owning children must be stopped even if one
