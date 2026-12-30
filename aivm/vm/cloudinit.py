@@ -85,9 +85,10 @@ def refresh_cloud_init_seed_for_next_boot(
 ) -> None:
     """Force the next boot to see refreshed NoCloud instance metadata.
 
-    This is used for stopped-VM persistent-attachment setup where we need the
-    guest to replay cloud-init write_files/runcmd on the next boot so helper
-    installation is guaranteed before boot-time persistent attachment replay.
+    Legacy explicit bootstrap replay, retained for API compatibility. This
+    changes the instance identity and may rerun per-instance modules, including
+    SSH host-key initialization. Never use it for routine attachment changes;
+    guest replay infrastructure is installed through attachment reconciliation.
     """
     token_path = _cloud_init_instance_id_token_path(cfg)
     if dry_run:
@@ -105,7 +106,7 @@ def refresh_cloud_init_seed_for_next_boot(
     next_token = str(current + 1)
     with mgr.intent(
         'Refresh cloud-init seed for next boot',
-        why='Ensure the next boot reruns cloud-init helper installation for persistent attachments on an existing stopped VM.',
+        why='Explicitly rerun per-instance cloud-init initialization on the next boot; this may regenerate SSH host keys.',
         role='modify',
     ):
         with mgr.step(

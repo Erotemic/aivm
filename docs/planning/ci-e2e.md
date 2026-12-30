@@ -1,9 +1,23 @@
 # E2E suites in CI
 
 Written: 2026-07-02
-Status: design ready for implementation; not started
+Status (source checked 2026-11-18): **VM-backed E2E still absent from CI**.
+`.github/workflows/tests.yml` already runs `pytest -m "not e2e"` on CI,
+so the ordinary unit/non-E2E job is no longer proposed work. The July 2026
+sketch below also names `tests/e2e/test_privilege_never.py`, which is **not
+present** in this snapshot; its former privilege-regression intent must be
+recreated in existing or new tests, not treated as a runnable path. Current
+E2E entry points include `tests/e2e/test_nested.py` and `test_full.py`.
+The original workflow sketch and rationale are retained for design history.
 
-## Problem
+## July 2026 original rationale and proposed workflow
+
+The following rationale, runner assumptions and YAML sketch are preserved from
+July 2026. The status above is authoritative for which workflow and test
+files exist in the supplied November source; do not run absent paths as
+written in the sketch.
+
+### Problem (at time of writing)
 
 The e2e suites (`tests/e2e/test_nested.py`, `tests/e2e/test_full.py`,
 `tests/e2e/test_privilege_never.py`; opt-in via `AIVM_E2E=1`, see
@@ -96,23 +110,23 @@ two fragile spots.)
 3. **Serialization**: never run e2e modules with `-n`/xdist; the suites
    use unique names but share host libvirt state and image cache locks.
 
-### Unit-test job
+### Non-E2E CI job (already implemented)
 
-While adding workflows: a plain unit job (`run_tests.py`, linter, type
-checks, doctests, `docs` build with `-W` on content warnings) on the
-same triggers, if not already covered elsewhere. It is cheap and the
-repo currently relies on developers running these locally.
+`.github/workflows/tests.yml` runs the non-E2E pytest suite (among other
+checks). Keep that job, rather than creating a competing unit workflow.
+The E2E job still needs a real libvirt/KVM runner and a separate opt-in gate.
 
 ## Implementation plan
 
 1. Fix the e2e storage/mount leak (fixture-based cleanup + assert no
    `aivm-e2e` mounts remain at module teardown). Run locally.
-2. Add the unit-test workflow; confirm green.
+2. ~~Add the unit-test workflow~~ — **done:** `tests.yml` runs non-E2E tests.
 3. Add the e2e workflow with only `tests/e2e/test_nested.py`; iterate on the
    KVM/libvirt setup steps until green (this is the empirical part —
    budget several workflow iterations).
-4. Add `tests/e2e/test_privilege_never.py` (needs the `sg libvirt` group trick +
-   `setfacl` present — the acl package is in the install list).
+4. Restore the privilege-never coverage in a maintained E2E test
+   (`tests/e2e/test_privilege_never.py` was removed before this snapshot),
+   then add it to CI. Verify the group-refresh / ACL assumptions on the runner.
 5. Add the nightly job with `tests/e2e/test_full.py`.
 6. Document in README (replace "run them locally" note with local + CI
    description) and mark the required checks in repo settings.

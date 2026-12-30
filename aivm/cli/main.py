@@ -8,6 +8,7 @@ top-level convenience commands.
 
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 from typing import Any, Literal
@@ -17,9 +18,10 @@ from loguru import logger as log
 
 from .. import __version__
 from ..access_control import TRUST_MODE
+from ..attachments.health import inspect_attachment_source
 from ..attachments.ownership import attachment_owner_label
 from ..commands import CommandManager
-from ..config_store import load_store
+from ..config_store import InvalidConfigError, load_store
 from ..errors import AIVMError, NoVMContextError
 from ..services import cfg_path, load_cfg_with_path, resolve_cfg_for_code
 from ..status import (
@@ -41,6 +43,10 @@ class ListCLI(_BaseCommand):
         'all',
         help='One of: all, vms, networks, folders.',
     )
+    json: bool = kwconf.Flag(
+        False,
+        help='Emit machine-readable JSON instead of the human-readable report.',
+    )
 
     @classmethod
     def main(cls, argv: bool = True, **kwargs: Any) -> int:
@@ -55,34 +61,112 @@ class ListCLI(_BaseCommand):
         reg_path = cfg_path(args.config)
         reg = load_store(reg_path)
 
+        # Build the per-section records once so the human report and the
+        # machine-readable JSON view render from identical data. Only the
+        # selected sections are computed, so ``--section vms`` never pays for
+        # attachment source inspection.
+        vm_records: list[dict[str, Any]] | None = None
+        network_records: list[dict[str, Any]] | None = None
+        folder_records: list[dict[str, Any]] | None = None
+
+        if want in {'all', 'vms'}:
+            by_net = {n.name: n for n in reg.networks}
+            vm_records = []
+            for vm in sorted(reg.vms, key=lambda x: x.name):
+                strict = (
+                    by_net[vm.network_name].firewall.enabled
+                    if vm.network_name in by_net
+                    else False
+                )
+                identities = [
+                    item
+                    for item in reg.principals
+                    if item.vm_name == vm.name
+                ]
+                active_identities = sum(
+                    1
+                    for item in identities
+                    if item.state in {'active', 'legacy'}
+                )
+                vm_records.append(
+                    {
+                        'name': vm.name,
+                        'network': vm.network_name,
+                        'strict_firewall': bool(strict),
+                        'access_active': active_identities,
+                        'access_total': len(identities),
+                    }
+                )
+
+        if want in {'all', 'networks'}:
+            usage: dict[str, int] = {n.name: 0 for n in reg.networks}
+            for vm in reg.vms:
+                usage[vm.network_name] = usage.get(vm.network_name, 0) + 1
+            network_records = []
+            for net in sorted(reg.networks, key=lambda n: n.name):
+                network_records.append(
+                    {
+                        'name': net.name,
+                        'strict_firewall': bool(net.firewall.enabled),
+                        'vm_count': usage.get(net.name, 0),
+                    }
+                )
+
+        if want in {'all', 'folders'}:
+            folder_records = []
+            for att in sorted(
+                reg.attachments,
+                key=lambda x: (
+                    x.vm_name,
+                    x.owner_principal_id,
+                    x.host_path,
+                ),
+            ):
+                folder_records.append(
+                    {
+                        'host_path': att.host_path,
+                        'vm': att.vm_name,
+                        'owner': attachment_owner_label(
+                            reg, att.owner_principal_id
+                        ),
+                        'mode': att.mode,
+                        'access': att.access,
+                        'guest_dst': att.guest_dst,
+                        'state': att.state,
+                        'source': inspect_attachment_source(att).describe(),
+                    }
+                )
+
+        if args.json:
+            # Machine-readable view: exactly one JSON object on stdout and
+            # nothing else, so callers can pipe it straight into jq or a
+            # parser. Only the requested sections are present.
+            payload: dict[str, Any] = {'section': want}
+            payload['config_store'] = str(reg_path)
+            payload['store_kind'] = reg.store_kind
+            if reg.store_kind == 'machine':
+                payload['trust_mode'] = TRUST_MODE
+            if vm_records is not None:
+                payload['vms'] = vm_records
+            if network_records is not None:
+                payload['networks'] = network_records
+            if folder_records is not None:
+                payload['folders'] = folder_records
+            print(json.dumps(payload, indent=2))
+            return 0
+
         if want in {'all', 'vms'}:
             print('Managed VMs')
             if reg.store_kind == 'machine':
                 print(f'  Trust mode: {TRUST_MODE}')
-            if not reg.vms:
+            if not vm_records:
                 print('  (none)')
             else:
-                by_net = {n.name: n for n in reg.networks}
-                for vm in sorted(reg.vms, key=lambda x: x.name):
-                    strict = (
-                        by_net[vm.network_name].firewall.enabled
-                        if vm.network_name in by_net
-                        else False
-                    )
-                    identities = [
-                        item
-                        for item in reg.principals
-                        if item.vm_name == vm.name
-                    ]
-                    active_identities = sum(
-                        1
-                        for item in identities
-                        if item.state in {'active', 'legacy'}
-                    )
+                for rec in vm_records:
                     print(
-                        f'  - {vm.name} | network={vm.network_name} '
-                        f'| strict_firewall={"yes" if strict else "no"} '
-                        f'| access={active_identities}/{len(identities)} active '
+                        f'  - {rec["name"]} | network={rec["network"]} '
+                        f'| strict_firewall={"yes" if rec["strict_firewall"] else "no"} '
+                        f'| access={rec["access_active"]}/{rec["access_total"]} active '
                         f'| store={reg_path}'
                     )
 
@@ -90,38 +174,30 @@ class ListCLI(_BaseCommand):
             if want == 'all':
                 print('')
             print('Managed Networks')
-            if not reg.networks:
+            if not network_records:
                 print('  (none)')
             else:
-                usage: dict[str, int] = {n.name: 0 for n in reg.networks}
-                for vm in reg.vms:
-                    usage[vm.network_name] = usage.get(vm.network_name, 0) + 1
-                for net in sorted(reg.networks, key=lambda n: n.name):
+                for rec in network_records:
                     print(
-                        f'  - {net.name} | strict_firewall={"yes" if net.firewall.enabled else "no"} '
-                        f'| vm_count={usage.get(net.name, 0)}'
+                        f'  - {rec["name"]} '
+                        f'| strict_firewall={"yes" if rec["strict_firewall"] else "no"} '
+                        f'| vm_count={rec["vm_count"]}'
                     )
 
         if want in {'all', 'folders'}:
             if want == 'all':
                 print('')
-            print('Attached Folders')
-            if not reg.attachments:
+            print('Attached Folders (saved records; host-source observations only)')
+            if not folder_records:
                 print('  (none)')
             else:
-                for att in sorted(
-                    reg.attachments,
-                    key=lambda x: (
-                        x.vm_name,
-                        x.owner_principal_id,
-                        x.host_path,
-                    ),
-                ):
+                for rec in folder_records:
                     print(
-                        f'  - {att.host_path} | vm={att.vm_name} '
-                        f'| owner={attachment_owner_label(reg, att.owner_principal_id)} '
-                        f'| mode={att.mode} | access={att.access} '
-                        f'| guest_dst={att.guest_dst or "(default)"}'
+                        f'  - {rec["host_path"]} | vm={rec["vm"]} '
+                        f'| owner={rec["owner"]} '
+                        f'| mode={rec["mode"]} | access={rec["access"]} '
+                        f'| guest_dst={rec["guest_dst"] or "(default)"} '
+                        f'| state={rec["state"]} | {rec["source"]}'
                     )
         print('')
         print(f'Config store: {reg_path}')
@@ -159,6 +235,11 @@ class StatusCLI(_BaseCommand):
                     vm_opt=args.vm,
                     host_src=Path.cwd(),
                 )
+        except InvalidConfigError:
+            # Host checks and the healthy fragments are still worth showing,
+            # but this must not look like a working setup.
+            print(render_global_status(cfg_path(args.config)))
+            return 2
         except NoVMContextError as ex:
             # Only "this store names no single VM" earns the global fallback.
             # AIVMError subclasses RuntimeError, so catching RuntimeError here

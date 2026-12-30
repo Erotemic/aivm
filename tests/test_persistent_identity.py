@@ -166,3 +166,33 @@ def test_admin_refresh_can_use_privileged_descriptor_probe(
         9,
         10,
     )
+
+
+def test_explicit_trust_migrates_saved_path_and_pin_together(tmp_path: Path) -> None:
+    cfg = make_cfg(tmp_path, **{'vm.name': 'test-vm'})
+    path = write_store(tmp_path / 'config.toml', cfg)
+    old = tmp_path / 'original'
+    stale = _stale_persistent_record(old, vm_name=cfg.vm.name)
+    reg = load_store(path)
+    reg.attachments.append(stale)
+    save_store(reg, path)
+    old.rename(tmp_path / 'former-object')
+    new = tmp_path / 'relocated'
+    new.mkdir()
+    old.symlink_to(new, target_is_directory=True)
+    for dry_run in (True, False):
+        report = refresh_persistent_source_identities(
+            cfg, path, current_principal_id='', administrative_override=False,
+            dry_run=dry_run,
+        )
+        assert report.refreshed == (str(new),)
+        saved = load_store(path).attachments[0]
+        if dry_run:
+            assert saved == stale
+        else:
+            identity = directory_identity(new)
+            assert saved.host_path == str(new)
+            assert saved.host_lexical_paths == [str(old)]
+            assert (saved.source_dev, saved.source_ino) == (identity.dev, identity.ino)
+            assert saved.guest_dst == stale.guest_dst
+            assert saved.tag == stale.tag

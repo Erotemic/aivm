@@ -20,6 +20,9 @@ or guard seams, and that list is the thing to check when reviewing the boundary:
 - ``cli.vm_lifecycle`` and ``vm.create`` import :mod:`.guards` -- and only
   :mod:`.guards` -- so a VM cannot be deleted or recreated out from under a
   live deploy key.
+- ``vm.rename`` imports only :mod:`.rename`, which locates the caller's key
+  directories and stops their dedicated agent so both can follow the VM. It
+  contacts no provider and no guest.
 - ``cli.config.lint`` imports :mod:`.schema` and :mod:`.validation` to lint
   credential blocks in the store.
 - ``migration`` imports only :mod:`.validation` so the explicit released-store

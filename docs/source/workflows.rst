@@ -156,10 +156,22 @@ locates its subject *by* name, so a changed name leaves it nothing to compare
 against.
 
 The rename refuses rather than guessing when it cannot do the job safely --
-a running VM, a name already taken by another VM or libvirt domain, live bind
-mounts under the storage tree, or installed root-owned persistent host-bind
-replay artifacts (whose manifest filename and systemd unit both embed the VM
-name). Detach persistent attachments first, rename, then reattach.
+a running VM, a name already taken by another VM or libvirt domain, or mounts
+under the storage tree that AIVM did not make. It lists every problem at once,
+before asking for approval.
+
+Folder attachments and your own repository credentials carry over. The rename
+unmounts the host-side binds, which the next ``aivm vm up`` restores, and
+replaces the boot-time replay service. Deploy keys stay valid at the provider
+and in the guest, and credential ids do not change. If someone else has a
+credential on a shared VM, they must revoke it first: their keys are in their
+own account.
+
+You can also ask for a rename by changing either ``name`` in the VM's config
+file. ``aivm config edit`` asks about it when the editor closes, and ``aivm vm
+update`` asks if you used another editor. Answering yes runs ``aivm vm
+rename``, with the same requirements as above; answering no puts the old name
+back. Until you answer, other VM commands refuse a changed top-level ``name``.
 
 The guest's *own* hostname is not changed. AIVM only sets it through
 cloud-init's ``local-hostname`` on first boot and does not manage it
@@ -254,7 +266,7 @@ Operational guidance:
 * ``aivm vm flush_caches`` remains available as a manual recovery command;
   restart the VM only if flushing is not enough
 * use ``dev/devcheck/debug-harness.sh`` or
-  ``dev/devcheck/virtiofsd_fd_postmortem.py`` to collect host/guest
+  ``dev/devcheck/virtiofsd-emfile/fd_postmortem.py`` to collect host/guest
   evidence when debugging
 
 Attachment mode rules:
@@ -266,9 +278,34 @@ Attachment mode rules:
 * ``shared-root`` is still supported explicitly and for existing saved
   attachments, but ``persistent`` is the default migration target for attachment
   replay instead of repeated host-side mount churn.
-* The persistent replay helper is installed as part of VM bootstrap, so stopped-VM
-  attaches can still replay on the next boot once the persistent-root mapping and
-  manifest are in place.
+* The persistent replay helper is installed as part of VM bootstrap. A stopped-VM
+  attach stages the host export without changing the cloud-init seed or instance
+  identity. The next ``aivm ssh .``, ``aivm code .``, or running-VM attach syncs
+  the guest manifest and repairs outdated replay helpers if needed. Boot-time
+  replay can use a previously synchronized guest manifest; a raw VM boot alone
+  does not deliver a newly changed host manifest.
+
+Moving an existing persistent attachment to a different filesystem:
+
+* Keep a symlink at the former host path if you want AIVM to find the saved
+  record from either path. Run ``aivm attach .`` explicitly to reauthorize the
+  current directory object while retaining the saved guest destination and
+  access mode. Stop work using the affected attachment first.
+* ``aivm detach --missing`` finds your attachments whose host folder no longer
+  exists, lists them, and offers to detach them all. It always asks, even with
+  ``--yes``, because an unmounted drive also looks missing. Folders that were
+  replaced or cannot be checked are left alone.
+* If an earlier detach was interrupted, retry ``aivm detach .`` before
+  ``aivm attach .``. Invoke both from the usual logical project path; AIVM
+  creates the appropriate guest aliases. Reserve ``--guest_dst`` for an
+  intentionally non-default destination. Detach reconciles only that
+  attachment, not every folder on the VM.
+* Ordinary ``aivm code`` and ``aivm ssh`` do not reauthorize changed saved
+  source identities. The explicit maintenance command
+  ``aivm vm persistent-host-replay --trust_current_paths`` remains available
+  for deliberate VM-wide identity refreshes, but is not required to detach a
+  single folder. Its ``--dry_run`` previews the operation without changing
+  the pins or executing host commands.
 
 ``aivm code --mode git .`` specifics:
 
@@ -311,6 +348,21 @@ Inspect and list resources
    aivm list --section networks
    aivm list --section folders
 
+The folder inventory shows the saved attachment state and a current,
+non-privileged host-source observation. For a persistent attachment,
+``host_source=pin-matches`` means that the saved directory still has its
+approved device/inode identity; it does not prove that an export or guest
+mount is present. ``identity-changed``, ``missing``, ``invalid-path`` and
+``unpinned`` identify sources needing review. ``unverified`` means the
+invoking user could not inspect the path (for example, another user's
+private directory). Git clones and inactive records are not probed.
+
+On foreground VM startup, unrelated degraded host replay diagnostics and
+missing saved restore paths are summarized; ``-vv`` retains each detailed
+warning. Requested attachment failures and explicit maintenance replay
+retain their individual diagnostics. Inspect the folder inventory before
+explicitly reauthorizing a source; observations never change identity pins.
+
 Manage config store
 -------------------
 
@@ -322,6 +374,11 @@ Manage config store
    aivm config lint      # flag unknown/unused keys and sections
    aivm config format    # rewrite into the canonical split-file layout
    aivm config paths     # show config, data, and libvirt-related paths
+
+``aivm config edit`` checks the store when the editor closes and offers to
+edit again, revert, or keep a bad edit. If a store file is invalid, commands
+that act on a VM refuse to run, but the commands above that inspect or edit the
+store, and ``aivm status``, keep working and name the file to fix.
 
 Reconcile VM drift
 ------------------

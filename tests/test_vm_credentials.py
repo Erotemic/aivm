@@ -2163,7 +2163,8 @@ def test_store_rejects_credential_path_escape(tmp_path: Path) -> None:
         load_store(path)
 
 
-def test_store_rejects_credential_identity_mismatch(tmp_path: Path) -> None:
+def test_store_accepts_an_id_that_was_not_seeded_from_the_vm_name(tmp_path: Path) -> None:
+    """Renaming a VM keeps its credential ids, so they are opaque."""
     fingerprint = public_key_fingerprint(_public_key())
     path = tmp_path / 'config.toml'
     path.write_text(
@@ -2183,8 +2184,9 @@ def test_store_rejects_credential_identity_mismatch(tmp_path: Path) -> None:
         'state = "active"\n',
         encoding='utf-8',
     )
-    with pytest.raises(ValueError, match='does not match VM'):
-        load_store(path)
+    assert [item.id for item in load_store(path).credentials] == [
+        'git-000000000000'
+    ]
 
 
 def test_store_rejects_credential_config_injection(tmp_path: Path) -> None:

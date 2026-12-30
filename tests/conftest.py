@@ -7,6 +7,7 @@ name rather than import.
 
 from __future__ import annotations
 
+import os
 from importlib.util import find_spec
 from pathlib import Path
 
@@ -17,21 +18,42 @@ from aivm.commands import CommandManager
 from tests.helpers import written_cfg
 
 
-# The standalone experimental package is deliberately optional. Keep AIVM's
-# regular tests collectable without installing it; its own implementation
-# tests live in the sibling repository. Run the remaining integration tests
-# here whenever a developer has explicitly installed that package.
-if find_spec('aivm_secrets') is None:
-    _tests = Path(__file__).parent
-    collect_ignore = [
-        str(path)
-        for path in _tests.glob('test_secrets_*.py')
-        if path.name != 'test_secrets_repository_boundary.py'
-    ]
-    collect_ignore.extend([
-        str(_tests / 'test_cli_vm_identity.py'),
-        str(_tests / 'e2e/test_secrets.py'),
-    ])
+# Installing the standalone broker must not opt AIVM into testing it.
+# AIVM owns only its adapters and core-independence gates. The other
+# test_secrets_* files are retained extraction-era copies of broker tests;
+# run the authoritative implementation suite in the sibling repository.
+# Keep the mixed identity_service module for its AIVM timeout/lease tests
+# until those tests and their fixtures can be separated.
+_SECRETS_INTEGRATION_TESTS = {
+    'test_secrets_guest_identity_csr.py',
+    'test_secrets_guest_identity_key_rotation.py',
+    'test_secrets_identity_service.py',
+    'test_secrets_transport.py',
+    'test_secrets_vm_binding.py',
+    'test_secrets_vm_enrollment_transport.py',
+    'test_secrets_vm_identity_key_rotation.py',
+    'test_secrets_vm_identity_renewal.py',
+    'test_cli_vm_identity.py',
+    'e2e/test_secrets.py',
+}
+_tests = Path(__file__).parent
+_secrets_integration_requested = os.environ.get('AIVM_TEST_SECRETS') == '1'
+_secrets_tests = {
+    path.relative_to(_tests).as_posix()
+    for path in _tests.glob('test_secrets_*.py')
+} | _SECRETS_INTEGRATION_TESTS
+_secrets_tests.discard('test_secrets_repository_boundary.py')
+if _secrets_integration_requested:
+    _secrets_tests.difference_update(_SECRETS_INTEGRATION_TESTS)
+collect_ignore = [str(_tests / name) for name in sorted(_secrets_tests)]
+
+
+def pytest_configure() -> None:
+    if _secrets_integration_requested and find_spec('aivm_secrets') is None:
+        raise pytest.UsageError(
+            'AIVM_TEST_SECRETS=1 requires the separately installed '
+            'aivm-secrets checkout; see docs/planning/optional-secrets-integration.md'
+        )
 
 
 @pytest.fixture(autouse=True)

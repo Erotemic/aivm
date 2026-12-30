@@ -5,8 +5,8 @@ from __future__ import annotations
 from ...config import AgentVMConfig
 from ...firewall import (
     _firewall_policy_fingerprint,
-    _normalize_port_list,
     apply_firewall,
+    effective_allow_ports,
     read_firewall_live_state,
     remove_firewall,
 )
@@ -24,7 +24,7 @@ def _firewall_update_drift(
             f'{error}',
         )
 
-    desired_tcp = tuple(_normalize_port_list(cfg.firewall.allow_tcp_ports))
+    desired_tcp = tuple(effective_allow_ports(cfg)[0])
 
     if not cfg.firewall.enabled:
         if state.present:

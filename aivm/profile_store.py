@@ -56,6 +56,7 @@ def profile_store_path() -> Path:
             'aivm',
             'config',
             mode=PROFILE_DIRECTORY_MODE,
+            ensure=False,
         )
         / 'profile.toml'
     )

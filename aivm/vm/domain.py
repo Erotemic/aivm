@@ -13,6 +13,7 @@ from loguru import logger
 from ..commands import CommandManager
 from ..config import AgentVMConfig
 from ..errors import AIVMError
+from ..firewall import ensure_firewall_ready
 from ..host import HostCapability, require_host_capability
 from ..privilege import path_read_needs_sudo, virsh_needs_sudo
 from ..runtime import pin_locale, virsh_cmd, virsh_domain_missing
@@ -581,6 +582,10 @@ def restart_vm(cfg: AgentVMConfig, *, dry_run: bool = False) -> None:
             f'VM {name!r} does not exist. Restart requires an existing VM; '
             f'use `aivm vm up` to create and start it.'
         )
+    # `vm update` power-cycles through here without its own readiness check.
+    # Ask before the shutdown, so a refusal leaves the VM running as it was.
+    if cfg.firewall.wan_blocked:
+        ensure_firewall_ready(cfg)
 
     with mgr.intent(
         f'Restart VM {name}',

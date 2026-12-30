@@ -28,7 +28,10 @@ _AGENT_CREDENTIAL_ID_RE = re.compile(r'^agent-git-[0-9a-f]{12}$')
 def agent_credential_id(
     vm_name: str, canonical_repo: str, principal_id: str = ''
 ) -> str:
-    """Return the disjoint id used by ssh-agent repository grants."""
+    """Return the disjoint id to give a new ssh-agent grant.
+
+    Opaque once recorded, like :func:`.validation.credential_id`.
+    """
     payload = (
         f'{str(vm_name).strip()}\0{str(principal_id).strip()}\0'
         f'{str(canonical_repo).strip()}'
@@ -48,21 +51,11 @@ def validate_agent_credential_id_format(value: str) -> str:
 
 def validate_agent_credential_identity(
     *,
-    vm_name: str,
     cred_id: str,
     provider_host: str,
     owner: str,
     repository: str,
-    principal_id: str = '',
 ) -> GitRepository:
     """Validate one ssh-agent credential's stable identity."""
-    validated_id = validate_agent_credential_id_format(cred_id)
-    repo = validate_repository_identity(provider_host, owner, repository)
-    expected = agent_credential_id(vm_name, repo.canonical, principal_id)
-    if validated_id != expected:
-        raise CredentialValidationError(
-            f'SSH-agent credential id {validated_id!r} does not match VM '
-            f'{vm_name!r} and repository {repo.display!r}; expected '
-            f'{expected!r}.'
-        )
-    return repo
+    validate_agent_credential_id_format(cred_id)
+    return validate_repository_identity(provider_host, owner, repository)

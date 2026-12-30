@@ -29,7 +29,7 @@ the aggregate-config and scope-reconstruction lists are intended to shrink.
 | `aivm.vm.update.virtiofs` | `aivm.legacy.pre_0_6_0` | `aivm/vm/update/virtiofs.py` | 1 |
 | `aivm.vm.update.virtiofs` | `aivm.legacy.pre_0_6_0.virtiofsd_wrapper` | `aivm/vm/update/virtiofs.py` | 1 |
 
-## Canonical `AgentVMConfig` references (275)
+## Canonical `AgentVMConfig` references (290)
 
 `ResolvedVMContext.effective_cfg` deliberately carries this aggregate
 compatibility view while canonical runtime consumers are narrowed.
@@ -51,7 +51,7 @@ compatibility view while canonical runtime consumers are narrowed.
 | `aivm.cli.config.init` | `aivm/cli/config/init.py` | 17 |
 | `aivm.cli.config.paths` | `aivm/cli/config/paths.py` | 1 |
 | `aivm.cli.host_permissions` | `aivm/cli/host_permissions.py` | 4 |
-| `aivm.cli.net` | `aivm/cli/net.py` | 2 |
+| `aivm.cli.net` | `aivm/cli/net.py` | 4 |
 | `aivm.cli.vm_attach` | `aivm/cli/vm_attach.py` | 7 |
 | `aivm.cli.vm_update` | `aivm/cli/vm_update.py` | 1 |
 | `aivm.config_review` | `aivm/config_review.py` | 1 |
@@ -62,16 +62,16 @@ compatibility view while canonical runtime consumers are narrowed.
 | `aivm.config_store.resolve` | `aivm/config_store/resolve.py` | 1 |
 | `aivm.credentials.agent_guest` | `aivm/credentials/agent_guest.py` | 4 |
 | `aivm.credentials.guest` | `aivm/credentials/guest.py` | 8 |
-| `aivm.credentials.guest_config` | `aivm/credentials/guest_config.py` | 6 |
+| `aivm.credentials.guest_config` | `aivm/credentials/guest_config.py` | 7 |
 | `aivm.credentials.service` | `aivm/credentials/service.py` | 5 |
 | `aivm.detect` | `aivm/detect.py` | 1 |
 | `aivm.enrollment` | `aivm/enrollment.py` | 2 |
-| `aivm.firewall` | `aivm/firewall.py` | 11 |
+| `aivm.firewall` | `aivm/firewall.py` | 16 |
 | `aivm.net` | `aivm/net.py` | 3 |
 | `aivm.resource_checks` | `aivm/resource_checks.py` | 2 |
 | `aivm.scoped_store` | `aivm/scoped_store.py` | 4 |
 | `aivm.services` | `aivm/services.py` | 8 |
-| `aivm.status` | `aivm/status.py` | 8 |
+| `aivm.status` | `aivm/status.py` | 9 |
 | `aivm.vm.cloudinit` | `aivm/vm/cloudinit.py` | 5 |
 | `aivm.vm.connectivity` | `aivm/vm/connectivity.py` | 6 |
 | `aivm.vm.create` | `aivm/vm/create.py` | 3 |
@@ -85,7 +85,7 @@ compatibility view while canonical runtime consumers are narrowed.
 | `aivm.vm.images` | `aivm/vm/images.py` | 1 |
 | `aivm.vm.paths` | `aivm/vm/paths.py` | 3 |
 | `aivm.vm.provision` | `aivm/vm/provision.py` | 2 |
-| `aivm.vm.rename` | `aivm/vm/rename.py` | 5 |
+| `aivm.vm.rename` | `aivm/vm/rename.py` | 11 |
 | `aivm.vm.share` | `aivm/vm/share.py` | 9 |
 | `aivm.vm.tpm` | `aivm/vm/tpm.py` | 5 |
 | `aivm.vm.update.apply` | `aivm/vm/update/apply.py` | 1 |

@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import os
 import shlex
+import sys
 from pathlib import Path
 from typing import Iterable
 
 from ...commands import CommandManager
+from ...config_store import ConfigProblem
 from ...errors import AIVMError
 from ...util import which
 
@@ -39,6 +41,15 @@ def select_editor_command(
     return shlex.split(editor_cmd)
 
 
+def print_config_problems(problems: Iterable[ConfigProblem]) -> None:
+    """Report store problems on stderr, leaving stdout to the command."""
+    problems = list(problems)
+    if problems:
+        print('⚠️ The AIVM config store is invalid:', file=sys.stderr)
+        for item in problems:
+            print(f'  - {item}', file=sys.stderr)
+
+
 def edit_path(path: Path, command: list[str]) -> None:
     """Open ``path`` in an interactive editor command."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -48,6 +59,7 @@ def edit_path(path: Path, command: list[str]) -> None:
         [*command, str(path)],
         sudo=False,
         user_driven=True,
+        role='modify',
         check=True,
         capture=False,
     )

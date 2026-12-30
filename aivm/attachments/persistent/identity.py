@@ -68,14 +68,18 @@ def _refresh_in_store(
             skipped_foreign.append(att.host_path)
             continue
 
+        source = Path(att.host_path)
         try:
-            identity = directory_identity(Path(att.host_path))
-        except (OSError, ValueError) as ex:
+            # Resolve only in this explicit authorization operation. The
+            # identity probe itself still forbids symlinks component by component.
+            source = source.resolve(strict=True)
+            identity = directory_identity(source)
+        except (OSError, ValueError, RuntimeError) as ex:
             if privileged_probe is None:
                 unavailable.append((att.host_path, str(ex)))
                 continue
             try:
-                identity = privileged_probe(Path(att.host_path))
+                identity = privileged_probe(source)
             except CommandControlError:
                 raise
             except (OSError, RuntimeError) as privileged_ex:
@@ -84,13 +88,26 @@ def _refresh_in_store(
 
         current = (int(att.source_dev), int(att.source_ino))
         replacement = (identity.dev, identity.ino)
-        if current == replacement:
+        new_path = str(source)
+        if current == replacement and new_path == att.host_path:
             unchanged.append(att.host_path)
+            continue
+        if any(
+            item is not att and item.vm_name == att.vm_name
+            and item.owner_principal_id == att.owner_principal_id
+            and item.host_path == new_path
+            for item in reg.attachments
+        ):
+            unavailable.append((att.host_path, f'{new_path} already has an attachment record'))
             continue
 
         # The no-symlink walk above happens inside the store transaction on
         # the mutating path, so the identity committed here is live evidence
         # from the authorization operation rather than a stale planning probe.
+        if new_path != att.host_path:
+            if att.host_path not in att.host_lexical_paths:
+                att.host_lexical_paths.append(att.host_path)
+            att.host_path = new_path
         att.source_dev = identity.dev
         att.source_ino = identity.ino
         refreshed.append(att.host_path)

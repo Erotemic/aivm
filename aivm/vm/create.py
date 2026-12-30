@@ -245,8 +245,7 @@ def create_or_start_vm(
     # After every preflight that can still refuse the whole operation, and
     # before the domain is allowed to run: a refused start must not have
     # touched the host firewall on its way to failing.
-    if ensure_firewall:
-        ensure_firewall_ready(cfg, dry_run=dry_run)
+    ensure_firewall_ready(cfg, dry_run=dry_run, requested=ensure_firewall)
     mgr = CommandManager.current()
 
     with mgr.intent(
@@ -457,6 +456,7 @@ def create_or_start_vm(
                     CommandManager.current().run(
                         cmd_no_uefi,
                         sudo=virsh_needs_sudo(),
+                        role='modify',
                         check=True,
                         capture=True,
                     )

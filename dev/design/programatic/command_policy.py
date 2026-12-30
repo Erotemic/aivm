@@ -171,7 +171,9 @@ def plan_command_behavior(
     auto_approve_readonly_sudo: bool,
     is_hypervisor_mutation: bool = False,
 ) -> Dict[str, Any]:
-    # Current code always renders the plan preview before deciding approval.
+    # A preview is rendered before execution or an approval prompt. The
+    # render_plan_preview flag does not distinguish INFO from DEBUG; the
+    # manager's per-item presentation policy also depends on the whole plan.
     if not sudo:
         # A state-changing virsh/virt-install command spends root-equivalent
         # libvirt group membership, so _command_needs_approval() holds the plan
@@ -603,11 +605,11 @@ behavior_df = pd.DataFrame(behavior_rows)
 # 2) Detailed role-derivation table
 # ----
 #
-# Mirrors _effective_role():
+# Mirrors _resolve_role() at request declaration:
 #   explicit spec.role
-#   else (sudo and not check) -> read
 #   else nearest intent role
 #   else modify
+# Sudo and check are independent axes, not evidence of command effect.
 
 ROLE_PREDICATE_COLS = [
     'spec_role',
@@ -632,8 +634,6 @@ def infer_effective_role(
     if spec_role is not None:
         eff = 'read' if str(spec_role).strip().lower() == 'read' else 'modify'
         return {'effective_role': eff, 'role_source': 'explicit_spec_role'}
-    if spec_sudo and not spec_check:
-        return {'effective_role': 'read', 'role_source': 'sudo_and_not_check'}
     if intent_role in {'read', 'modify'}:
         return {'effective_role': intent_role, 'role_source': 'intent_stack'}
     return {'effective_role': 'modify', 'role_source': 'default_modify'}

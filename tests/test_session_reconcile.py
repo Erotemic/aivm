@@ -321,7 +321,7 @@ def test_persistent_exports_are_staged_before_starting_stopped_vm(
     )
     monkeypatch.setattr(
         'aivm.attachments.session._reconcile_persistent_host_exports',
-        lambda *a, **k: events.append('exports') or export_result,
+        lambda *a, **k: events.append(f"exports:{k['foreground_token']}") or export_result,
     )
     monkeypatch.setattr(
         'aivm.attachments.session.create_or_start_vm',
@@ -345,7 +345,7 @@ def test_persistent_exports_are_staged_before_starting_stopped_vm(
         config_store_path=tmp_path / 'config.toml',
     )
 
-    assert events == ['exports', 'start']
+    assert events == [f'exports:{attachment.tag}', 'start']
     assert result.persistent_host_export_identity == (
         identity.dev,
         identity.ino,

@@ -15,7 +15,7 @@ from __future__ import annotations
 import hashlib
 import os
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from .config import AgentVMConfig
@@ -26,6 +26,7 @@ from .config_scopes import (
 from .config_store import (
     PrincipalEntry,
     Store,
+    find_principal_for_host,
     find_principal_for_host_identity,
     load_store,
     materialize_vm_cfg,
@@ -408,6 +409,14 @@ def persist_creator_vm(
     upsert_network(reg, network=cfg.network, firewall=cfg.firewall)
     upsert_vm_with_network(reg, cfg, network_name=cfg.network.name)
     principal = current_principal_entry(cfg, state='active')
+    existing = find_principal_for_host(
+        reg, vm_name=cfg.vm.name, host_user=principal.host_user
+    )
+    if existing is not None:
+        # The recorded id is opaque. After a VM rename it no longer matches
+        # the one seeded from the name, and attachments and credentials refer
+        # to the recorded one.
+        principal = replace(principal, id=existing.id)
     upsert_principal(reg, principal)
     save_scope_store(scope, reg, reason=reason)
 

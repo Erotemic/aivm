@@ -24,7 +24,7 @@ from typing import Any, Iterable
 from ..commands import CommandManager
 from ..config import AgentVMConfig
 from ..config_store import Store, find_attachments_for_vm
-from ..firewall import read_firewall_tcp_ports
+from ..firewall import effective_allow_ports, read_firewall_tcp_ports
 from ..privilege import virsh_needs_sudo
 from ..runtime import pin_locale, virsh_cmd
 from .paths import persistent_root_host_dir, shared_root_host_dir
@@ -78,7 +78,7 @@ def firewall_drift_report(cfg: AgentVMConfig, *, use_sudo: bool) -> DriftReport:
                 diag=error,
             )
 
-    expected_ports = _normalize_tcp_ports(cfg.firewall.allow_tcp_ports)
+    expected_ports = _normalize_tcp_ports(effective_allow_ports(cfg)[0])
     if actual_ports == expected_ports:
         return DriftReport(
             available=True,

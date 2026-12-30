@@ -19,9 +19,13 @@ from ..attachments.persistent.transport import _install_guest_text_if_changed
 from ..attachments.resolve import logical_absolute_path
 from ..attachments.session import _prepare_attached_session
 from ..commands import CommandManager, shell_join
-from ..config import default_host_label
+from ..config import default_host_label, default_vm_name
 from ..config_scopes import ResolvedVMContext
-from ..config_store import find_principal, load_store
+from ..config_store import (
+    find_principal,
+    inspect_store_for_preview,
+    load_store,
+)
 from ..credentials.agent_transport import (
     AgentForwarding,
     prepare_agent_forwarding,
@@ -45,6 +49,10 @@ from ..vm import create_ops, wait_for_ip
 from ..vm import ssh_config as mk_ssh_config
 from ..vm.provision import provision_guest_requirements
 from ._common import _BaseCommand
+
+
+class _FirstRunPreviewComplete(Exception):
+    """A first-run launcher preview finished without creating a VM context."""
 
 
 def _bootstrap_vm_for_folder(
@@ -75,8 +83,49 @@ def _bootstrap_vm_for_folder(
         store_str = tail.split('. Run `aivm config init`', 1)[0].strip()
         if store_str:
             missing_store_path = Path(store_str).expanduser().resolve()
-    missing_store = load_store(missing_store_path)
+    missing_store = (
+        inspect_store_for_preview(missing_store_path)
+        if dry_run else load_store(missing_store_path)
+    )
     need_init = missing_store.defaults is None
+    if dry_run:
+        vm_name = (
+            vm_opt
+            or (
+                missing_store.defaults.vm.name
+                if missing_store.defaults is not None
+                else ''
+            )
+            or default_vm_name()
+        )
+        print(f'DRYRUN: no managed VM exists in {missing_store_path}.')
+        if need_init:
+            if config_opt is None:
+                print(
+                    'DRYRUN: would choose the initial machine-store scope '
+                    '(shared by default with --yes), prepare host permissions, '
+                    'and initialize configuration and an SSH identity if needed.'
+                )
+            else:
+                print(
+                    'DRYRUN: would initialize configuration defaults and '
+                    'an SSH identity if needed.'
+                )
+        print(
+            f'DRYRUN: would check VM lifecycle prerequisites and create '
+            f'VM {vm_name!r} from configuration defaults.'
+        )
+        print(
+            f'DRYRUN: would attach {host_src} to the new VM '
+            f'(mode={attach_mode_opt or "default"}, '
+            f'access={attach_access_opt or "default"}, '
+            f'guest path={guest_dst_opt or str(host_src)}).'
+        )
+        print(
+            'DRYRUN: prerequisites have not been verified; no changes made. '
+            'Run without --dry-run to perform these steps.'
+        )
+        raise _FirstRunPreviewComplete
     if not yes:
         if not sys.stdin.isatty():
             raise AIVMError(
@@ -341,6 +390,7 @@ def _start_remote_tunnel_session(
         cmd,
         sudo=False,
         user_driven=True,
+        role='modify',
         check=True,
         capture=False,
         summary='Start VS Code tunnel session',
@@ -364,7 +414,7 @@ def _attach_remote_tunnel_session(context: ResolvedVMContext, ip: str) -> int:
     ]
     CommandManager.current().replace_process(
         cmd,
-        role='read',
+        role='modify',
         summary='Attach to the guest VS Code tunnel session',
     )
     return 0
@@ -604,6 +654,8 @@ class VMCodeCLI(_BaseCommand):
         )
         try:
             session = _prepare_foreground_session(args)
+        except _FirstRunPreviewComplete:
+            return 0
         except RuntimeError as ex:
             log.opt(exception=True).trace('Failed preparing code session')
             log.error(str(ex))
@@ -705,6 +757,7 @@ class VMCodeCLI(_BaseCommand):
             ['code', '--remote', remote_target, session.share_guest_dst],
             sudo=False,
             user_driven=True,
+            role='modify',
             check=True,
             capture=False,
         )
@@ -883,6 +936,8 @@ class VMSSHCLI(_BaseCommand):
         )
         try:
             session = _prepare_foreground_session(args)
+        except _FirstRunPreviewComplete:
+            return 0
         except RuntimeError as ex:
             log.error(str(ex))
             return 1
@@ -987,6 +1042,7 @@ class VMSSHCLI(_BaseCommand):
                 ssh_cmd,
                 sudo=False,
                 user_driven=True,
+                role='modify',
                 check=False,
                 capture=False,
             )

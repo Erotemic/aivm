@@ -86,9 +86,7 @@ class GuestEnrollmentRequest:
         )
 
     def to_json(self) -> str:
-        payload = asdict(self.validated())
-        payload['groups'] = list(payload['groups'])
-        return json.dumps(payload, sort_keys=True)
+        return json.dumps(asdict(self.validated()), sort_keys=True)
 
     @classmethod
     def from_json(cls, text: str) -> 'GuestEnrollmentRequest':

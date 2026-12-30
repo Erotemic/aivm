@@ -54,7 +54,7 @@ from .keys import normalized_public_key, public_key_fingerprint
 from .models import GitRepository, ProviderDeployKey
 from .schema import CredentialKind, normalize_credential_access
 from .setup import require_supported_gh
-from .validation import validate_metadata_text
+from .validation import unused_credential_id, validate_metadata_text
 
 _AGENT_PID_RE = re.compile(r'(?:^|\n)SSH_AGENT_PID=(\d+);')
 _AGENT_RUNTIME_PARENT = Path('/tmp') / f'aivm-agent-credentials-{os.getuid()}'
@@ -334,6 +334,22 @@ def _require_agent_tools(kind: CredentialKind, *, manager: CommandManager) -> No
         )
     if 'gh' in providers.required_tools(kind):
         require_supported_gh(manager=manager)
+
+
+def agent_credential_id_for_grant(
+    store: Store, vm_name: str, repo: GitRepository, principal_id: str
+) -> str:
+    """Return the id already recorded for this grant, or one for a new grant."""
+    existing = find_agent_credential(store, vm_name, principal_id, repo=repo)
+    if existing is not None:
+        return existing.id
+    return unused_credential_id(
+        agent_credential_id,
+        vm_name,
+        repo.canonical,
+        principal_id,
+        {item.id for item in store.agent_credentials},
+    )
 
 
 def _credential_title(
@@ -667,6 +683,17 @@ def _validated_active_key_paths(
     return paths, tuple(fingerprints)
 
 
+def stop_agent(
+    vm_name: str, principal_id: str, *, manager: CommandManager
+) -> None:
+    """Stop one scope's agent, if any. The next use starts it again."""
+    scope = agent_scope_dir(vm_name, principal_id)
+    if not os.path.lexists(scope):
+        return
+    with _ScopeLock(scope / 'lock'):
+        _stop_agent_locked(vm_name, principal_id, manager=manager)
+
+
 def ensure_agent_state(
     store: Store,
     vm_name: str,
@@ -747,7 +774,7 @@ def grant_agent_credential(
     """Create or resume one independent host-only deploy-key grant."""
     principal = str(principal_id or '').strip()
     access = normalize_credential_access(access)
-    cred_id = agent_credential_id(vm_name, repo.canonical, principal)
+    cred_id = agent_credential_id_for_grant(store, vm_name, repo, principal)
     _require_agent_tools(kind, manager=manager)
     scope = _ensure_scope_dirs(vm_name, principal)
     with _ScopeLock(scope / 'lock'):

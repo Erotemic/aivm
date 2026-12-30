@@ -118,7 +118,32 @@ copy the shown commands and perform the equivalent work without AIVM.
 - Keep INFO useful for imitation: show the exact executable, meaningful
   arguments, privilege boundary, and relevant paths. DEBUG/TRACE may add hashes,
   transport details, generated content, and literal elided payloads, but should
-  not be the only place where the user can discover what operation AIVM chose.
+  not be the only place where the user can discover what consequential
+  operation AIVM chose.
+- Classify command effects at their call sites. `check=False` means a nonzero
+  exit is tolerated, not that the command is read-only; sudo and ownership
+  likewise do not determine effect. Mark mutations (including guest scripts
+  and user-driven sessions) explicitly and mark only inspected probes as
+  `role='read'`. A command's role is fixed at declaration; the nearest intent
+  supplies a default only if no role is specified, otherwise default to
+  `modify`. Do not rely on later intent scopes to classify queued commands.
+- Compact the transcript, not the evidence. A grouped plan may print each
+  command once in its numbered preview, then identify the exact previewed
+  command by number when it runs. Keep numeric exit statuses at DEBUG;
+  successful commands need no separate INFO result. If a command was
+  not previewed or its actual argv differs (including the sudo prefix), log
+  it at execution using the ordinary visibility policy. A preview is not an
+  execution record. Preserve full execution lines and source locations at
+  DEBUG/TRACE, and never compress away failures or approval prompts.
+- In plans that need no confirmation, successful routine local read-only
+  probes may be deferred to DEBUG (`-vv`). The command manager owns this
+  conservative presentation policy; do not add ad-hoc quiet flags to call
+  sites. Keep privileged, interactive, transport, script, unknown and
+  payload-eliding commands visible in plans. If a deferred probe returns
+  nonzero, show its command and a concise observation without treating a
+  tolerated status as an error. Report retry decisions at the caller that
+  actually retries; never infer a retry from a nonzero result. Interactive
+  approval and dry-run previews remain complete.
 - When generated files or helper programs are part of the operation, make their
   installed location discoverable and keep their update/install commands
   visible. Users should be able to inspect the exact code AIVM asks root or a
@@ -128,33 +153,39 @@ copy the shown commands and perform the equivalent work without AIVM.
   destination without leaking the secret material.
 
 ## Experimental secrets project boundary (mandatory)
-- `aivm_secrets` is an experimental, unaudited credential broker and identity
-  project. Its standalone repository lives in the sibling `../aivm-secrets`
-  checkout with preserved Git attribution. AIVM no longer vendors the
-  `aivm_secrets/` Python package. Developers may separately install the
-  unpublished package from that sibling checkout for explicit opt-in tests.
-  Never bundle it in AIVM's ordinary wheel or introduce mandatory dependencies.
+- `aivm_secrets` is an **unreleased**, experimental, unaudited credential
+  broker and identity project under local development. Its standalone
+  repository lives in the sibling `../aivm-secrets` checkout with preserved
+  Git attribution. AIVM no longer vendors the `aivm_secrets/` Python package.
+  Developers may separately install it from that checkout for explicit local
+  tests; it is not a supported AIVM add-on. Never bundle it in AIVM's ordinary
+  wheel or introduce mandatory dependencies.
 - Do **not** introduce non-optional dependencies on `aivm_secrets`,
   cryptography for secrets, broker processes, CA/identity state, TPM, or
   OAuth in ordinary AIVM packaging, imports, CLI initialization, VM
   lifecycle, SSH/code launch, guest provisioning or machine-store schema.
   Normal AIVM must work when `aivm_secrets` cannot be imported.
-- Existing explicitly selected secret-session/managed-identity adapters
-  may continue as **temporary experimental exceptions** in this branch.
-  Do not add new AIVM integration surfaces; missing extras fail clearly
-  only when selected. Do not broaden credentials or silently fall back.
+- The existing explicitly selected secret-session/managed-identity adapters
+  remain experimental. Future adapters require an explicit, reviewed *optional*
+  integration plan and developer-run cross-project compatibility tests against
+  selected revisions. **Integration tests remain opt-in and off CI during
+  local development**; do not make the sibling checkout a core CI prerequisite.
+  Installation alone never enables secrets. Missing extras fail clearly when
+  selected; never broaden credentials or silently fall back.
 - Keep the implementation and all authorization decisions in
   `aivm_secrets`; it must never depend on `aivm` internals. Prefer a
   versioned process protocol over Python-object interfaces. A process
   boundary is necessary but does not make the project production-ready.
-- Do not market or release the experimental secrets implementation as
-  audited or formally verified. Future Rust/Lean work and hardware
-  identity are separate, optional assurance efforts; local broker use
+- Do not market AIVM's optional integration as independently audited or
+  blanket-formally-verified. Selected Rust/Lean proofs exist in the standalone
+  repository, but their precise scope and open assumptions are documented
+  there; they are not an AIVM-wide security endorsement. Local broker use
   needs neither TPM nor a second VM/container.
-- **Read first:** `docs/planning/aivm-secrets-repository-boundary.md`
-  for the binding decision, current coupling inventory, extraction gates
-  and security review requirements. The source-tree cutover to the sibling
-  checkout is complete; this does not authorize broader AIVM integration.
+- **Read first:** `docs/reference/aivm-secrets-repository-boundary.md` for
+  the mandatory integration boundary and
+  `docs/planning/optional-secrets-integration.md` for the active AIVM-owned
+  integration and test plan. The standalone repository owns protocol, security
+  and proof plans. AIVM must remain fully functional without it, permanently.
 
 ## Safety Expectations
 - Do not silently broaden VM host-path exposure.

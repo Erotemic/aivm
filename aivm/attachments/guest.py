@@ -56,7 +56,7 @@ def _ensure_guest_symlink(
 
     Safety rules:
     - path does not exist: create symlink
-    - already a correct symlink: no-op
+    - already a correct symlink (including an equivalent chain): no-op
     - empty directory: remove and replace with symlink
     - non-empty directory: warn and skip
     - regular file: warn and skip
@@ -158,6 +158,7 @@ def _remove_guest_symlink_if_target(
         probe = mgr.run(
             [*base, probe_script],
             sudo=False,
+            role='read',
             check=False,
             capture=True,
         )
@@ -176,6 +177,7 @@ def _remove_guest_symlink_if_target(
         result = mgr.run(
             [*base, remove_script],
             sudo=False,
+            role='modify',
             check=False,
             capture=True,
         )
@@ -591,6 +593,7 @@ def _upsert_host_git_remote(
     mgr.run(
         cmd,
         sudo=False,
+        role='modify',
         check=True,
         capture=True,
         summary=purpose,
@@ -626,6 +629,7 @@ def _ensure_guest_git_repo(
             script,
         ],
         sudo=False,
+        role='modify',
         check=False,
         capture=True,
     )

@@ -20,6 +20,7 @@ import os
 import shlex
 import shutil
 import subprocess
+import sys
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any, Callable
@@ -530,6 +531,7 @@ def test_persistent_manifest_sync_retries_transient_ssh_banner_failures(
     save_store(Store(), cfg_path)
     _redirect_appdir(monkeypatch, tmp_path)
     activate_manager(monkeypatch)
+    messages = capture_logs(monkeypatch, 'aivm.attachments.persistent.transport.log')
     monkeypatch.setattr(
         'aivm.attachments.persistent.transport.time.sleep', lambda s: None
     )
@@ -558,6 +560,7 @@ def test_persistent_manifest_sync_retries_transient_ssh_banner_failures(
         cfg, '10.0.0.5', dry_run=False
     )
 
+    assert any('Transient rsync failure:' in m and 'Retrying in 2s (attempt 2/4)' in m for m in messages)
     assert changed is True
     assert attempts['rsync'] == 3  # two preview attempts, then the real transfer
     assert rec.count('rsync') == 3
@@ -1216,6 +1219,7 @@ def test_persistent_guest_root_script_accepts_degraded_exit(
     cfg.paths.ssh_identity_file = str(tmp_path / 'id_ed25519')
     cfg.vm.user = 'agent'
     activate_manager(monkeypatch)
+    messages = capture_logs(monkeypatch, 'aivm.attachments.persistent.transport.log')
     command_recorder(
         monkeypatch,
         {'ssh': FakeProc(returncode=3, stderr='source unavailable')},
@@ -1235,6 +1239,7 @@ def test_persistent_guest_root_script_accepts_degraded_exit(
     assert result is not None
     assert result.code == 3
     assert result.stderr == 'source unavailable'
+    assert not any('Retrying' in m for m in messages)
 
 
 def test_persistent_guest_root_script_retries_transient_banner_failures(
@@ -1251,6 +1256,7 @@ def test_persistent_guest_root_script_retries_transient_banner_failures(
     cfg.paths.ssh_identity_file = str(tmp_path / 'id_ed25519')
     cfg.vm.user = 'agent'
     activate_manager(monkeypatch)
+    messages = capture_logs(monkeypatch, 'aivm.attachments.persistent.transport.log')
     monkeypatch.setattr(
         'aivm.attachments.persistent.transport.time.sleep', lambda s: None
     )
@@ -1281,6 +1287,7 @@ def test_persistent_guest_root_script_retries_transient_banner_failures(
         check=True,
     )
 
+    assert any('Transient SSH failure:' in m and 'Retrying in 2s (attempt 2/4)' in m for m in messages)
     assert attempts['n'] == 2
     assert rec.count('ssh') == 2
     assert result is not None
@@ -1394,17 +1401,13 @@ def test_persistent_host_replay_dry_run_executes_nothing(
     save_store(store, cfg_path)
     _redirect_appdir(monkeypatch, tmp_path)
     _redirect_replay_state_dir(monkeypatch, tmp_path)
-    activate_manager(monkeypatch)
-
-    # The virtiofs-mapping probe is a legitimate read; everything else --
-    # notably the sudo replay helper, mkdir, install, systemctl -- is strict.
-    rec = command_recorder(
-        monkeypatch, {'virsh': FakeProc(stdout='<domain/>')}
-    )
+    activate_manager(monkeypatch, dry_run=True)
+    rec = command_recorder(monkeypatch)
 
     _reconcile_persistent_host_binds(cfg, cfg_path, dry_run=True)
 
-    assert [cmd for cmd in rec.normalized if cmd[0] != 'virsh'] == []
+    # A real dry-run manager does not return a fabricated dumpxml result.
+    assert rec.normalized == []
 
 
 def test_running_foreground_export_ignores_unrelated_unapproved_registration(
@@ -1567,6 +1570,71 @@ def test_persistent_host_replay_can_scope_foreground_reconcile(
     )
     assert replay_cmd[-2:] == ['--only-guest-dst', '/workspace/proj']
     assert '--prune-stale' not in replay_cmd
+
+
+@pytest.mark.parametrize('foreground_token', ['', 'primary', 'unknown'])
+def test_foreground_replay_summarizes_only_known_unrelated_sources(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, foreground_token: str,
+) -> None:
+    """The exact same replay and result remain visible as structured evidence."""
+    from aivm.attachments.persistent import host_bind
+    from aivm.persistent_replay import PERSISTENT_ATTACHMENT_HOST_REPLAY_BIN
+
+    cfg = AgentVMConfig()
+    cfg.vm.name = 'vm-diagnostics'
+    cfg_path = tmp_path / 'store with spaces.toml'
+    entries = [
+        _persistent_entry(
+            tmp_path / token, vm_name=cfg.vm.name,
+            guest_dst=f'/workspace/{token}', tag=token,
+        )
+        for token in ['primary', 'other-a', 'other-b']
+    ]
+    save_store(Store(attachments=entries), cfg_path)
+    unavailable = tuple(
+        (att.tag, att.host_path, 'identity changed') for att in entries
+    ) + (('unexpected-token', '/unexpected', 'unexpected source'),)
+    stderr = '\n'.join(
+        'AIVM_PERSISTENT_SOURCE_UNAVAILABLE ' + json.dumps({
+            'token': token, 'source_dir': path, 'detail': detail,
+        })
+        for token, path, detail in unavailable
+    )
+    approved = tmp_path / 'approved.json'
+    monkeypatch.setattr(persistent_manifest, '_sync_persistent_host_replay_manifest', lambda *a, **k: approved)
+    monkeypatch.setattr(host_bind, '_ensure_persistent_host_replay_helper', lambda **k: True)
+    activate_manager(monkeypatch)
+    rec = command_recorder(monkeypatch, {
+        (PERSISTENT_ATTACHMENT_HOST_REPLAY_BIN,): FakeProc(returncode=3, stderr=stderr),
+    })
+    # Capture both severity classes separately without replacing the manager.
+    warnings: list[str] = []
+    details: list[str] = []
+    from tests.helpers import FakeLog
+
+    class DiagnosticLog(FakeLog):
+        def debug(self, fmt: str = '', *args: Any, **kwargs: Any) -> None:
+            details.append(fmt.format(*args) if args else fmt)
+
+    monkeypatch.setattr(host_bind, 'log', DiagnosticLog(warnings, ('warning',)))
+    result = host_bind._reconcile_persistent_host_exports(
+        cfg, cfg_path, dry_run=False, foreground_token=foreground_token,
+    )
+    assert result.unavailable == unavailable
+    assert result.unavailable_tokens == {item[0] for item in unavailable}
+    cmd = rec.only(PERSISTENT_ATTACHMENT_HOST_REPLAY_BIN)
+    assert '--prune-stale' in cmd and '--only-guest-dst' not in cmd
+    assert any('token=primary' in msg for msg in warnings)
+    assert any('token=unexpected-token' in msg for msg in warnings)
+    if foreground_token == 'primary':
+        summary = [msg for msg in warnings if '2 unrelated persistent host export(s)' in msg]
+        assert len(summary) == 1
+        assert shlex.quote(str(cfg_path)) in summary[0]
+        assert not any('token=other-' in msg for msg in warnings)
+        assert sum('token=other-' in msg for msg in details) == 2
+    else:
+        assert sum('token=other-' in msg for msg in warnings) == 2
+        assert not any('unrelated persistent host export(s)' in msg for msg in warnings)
 
 
 def test_persistent_host_replay_manifest_still_updates_after_last_detach(
@@ -1828,11 +1896,12 @@ def test_host_replay_lazily_detaches_genuinely_busy_child(
             return Result(0)
         if cmd[0] == 'umount':
             return Result(32, stderr='target is busy')
-        if cmd[0] == 'mountpoint':
-            return Result(0)
         raise AssertionError(cmd)
 
     helper.run = fake_run
+    # Simulate the actual kernel mount check before/after lazy detach.
+    mounted = iter([True, False])
+    helper.is_mountpoint_child = lambda *_args: next(mounted)
     try:
         helper.unmount_child(root_fd, 'token')
     finally:
@@ -1841,7 +1910,6 @@ def test_host_replay_lazily_detaches_genuinely_busy_child(
     target = f'/proc/self/fd/{root_fd}/token'
     assert calls == [
         ['umount', target],
-        ['mountpoint', '-q', target],
         ['umount', '--lazy', target],
     ]
 
@@ -2502,3 +2570,70 @@ def test_host_replay_probe_source_rejects_symlink(tmp_path: Path) -> None:
 
     with pytest.raises(OSError):
         helper.main(['--probe-source', str(alias)])
+
+
+def test_scoped_disabled_token_requires_absence_not_just_unmounted(tmp_path: Path) -> None:
+    manifest, root, mountinfo = _approved_manifest_for(tmp_path, mounted=())
+    payload = json.loads(manifest.read_text())
+    payload['records'][0]['enabled'] = False
+    manifest.write_text(json.dumps(payload))
+    assert not _approved_binds_already_applied(
+        manifest, root, mountinfo=mountinfo, only_guest_dst='/workspace/a',
+    )
+    (root / 'token-a').rmdir()
+    assert _approved_binds_already_applied(
+        manifest, root, mountinfo=mountinfo, only_guest_dst='/workspace/a',
+    )
+
+
+def test_host_replay_mount_id_detects_mount_without_path_utility(tmp_path: Path) -> None:
+    helper = _load_host_replay_helper(tmp_path)
+    fd = helper.open_absolute_directory(tmp_path, label='ordinary directory')
+    proc_fd = helper.open_absolute_directory('/proc', label='proc mount')
+    try:
+        helper.run = lambda *_a, **_k: pytest.fail('mount detection must use held fds')
+        assert not helper.is_mountpoint_fd(fd)
+        assert helper.is_mountpoint_fd(proc_fd)
+    finally:
+        os.close(fd)
+        os.close(proc_fd)
+
+
+def test_host_replay_rejects_unmount_that_leaves_an_export(tmp_path: Path) -> None:
+    helper = _load_host_replay_helper(tmp_path)
+    root = tmp_path / 'export'
+    root.mkdir()
+    fd = helper.open_absolute_directory(root, label='export root')
+    helper.run = lambda *_a, **_k: subprocess.CompletedProcess([], 0)
+    helper.is_mountpoint_child = lambda *_a: True
+    try:
+        with pytest.raises(RuntimeError, match='still mounted'):
+            helper.unmount_child(fd, 'token')
+    finally:
+        os.close(fd)
+
+
+def test_real_host_replay_relocation_in_private_namespace(tmp_path: Path) -> None:
+    """Exercise the installed helper with real binds and a second filesystem."""
+    if not shutil.which('unshare') or not shutil.which('mount'):
+        pytest.skip('Linux namespace/mount tools unavailable')
+    prefix = ['unshare', '-Ur', '-m', '--propagation', 'private']
+    probe_dir = tmp_path / 'probe'
+    probe_dir.mkdir()
+    probe = subprocess.run(
+        [*prefix, 'sh', '-c', 'mount -t tmpfs tmpfs "$1" && umount "$1"',
+         'sh', str(probe_dir)],
+        capture_output=True, text=True,
+    )
+    if probe.returncode:
+        pytest.skip(f'private mount namespace unavailable: {probe.stderr.strip()}')
+    script = Path(__file__).with_name('persistent_host_namespace_case.py')
+    helper = tmp_path / 'replay.py'
+    helper.write_text(persistent_host_replay_python(), encoding='utf-8')
+    result = subprocess.run(
+        [*prefix, sys.executable, str(script), str(helper),
+         os.readlink('/proc/self/ns/mnt')],
+        capture_output=True, text=True, timeout=60,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert 'PASS: real same-filesystem binds' in result.stdout

@@ -850,3 +850,25 @@ def test_stored_default_mode_matches_the_attachment_vocabulary() -> None:
     from aivm.vm.share import AttachmentMode
 
     assert DEFAULT_ATTACHMENT_MODE == AttachmentMode.DIRECT_VIRTIOFS.value
+
+
+def test_persistent_source_path_is_stable_after_relocation(tmp_path: Path) -> None:
+    old = tmp_path / 'original'
+    old.mkdir()
+    info = old.stat()
+    new = tmp_path / 'relocated'
+    path = tmp_path / 'store.toml'
+    entry = AttachmentEntry(
+        host_path=str(old), vm_name='vm-a', mode='persistent',
+        guest_dst='/workspace/original', tag='token',
+        source_dev=info.st_dev, source_ino=info.st_ino,
+    )
+    save_store(Store(attachments=[entry]), path)
+    old.rename(new)
+    old.symlink_to(new, target_is_directory=True)
+    reg = load_store(path)
+    assert reg.attachments == [entry]
+    assert find_attachment_for_vm(reg, old, 'vm-a') == entry
+    assert find_attachment_for_vm(reg, new, 'vm-a') == entry
+    assert remove_attachment(reg, host_path=old, vm_name='vm-a')
+    assert not reg.attachments

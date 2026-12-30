@@ -61,6 +61,55 @@ def test_lint_store_file_detects_unknown_sections(tmp_path: Path) -> None:
     assert "attachments[0] unknown key: 'extra'" in text
 
 
+def test_config_lint_missing_store_reports_error_without_writing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / 'missing' / 'config.toml'
+
+    rc = ConfigLintCLI.main(argv=False, config=str(path), yes=True)
+
+    assert rc == 2
+    assert not path.parent.exists()
+    captured = capsys.readouterr()
+    assert not captured.out
+    assert f'Config store not found: {path}' in captured.err
+
+
+def test_config_lint_missing_implicit_store_preserves_scope_choice(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from aivm.scoped_store import fresh_implicit_machine_store_choice_required
+
+    shared = tmp_path / 'shared-machine'
+    monkeypatch.delenv('AIVM_MACHINE_STORE_ROOT', raising=False)
+    monkeypatch.setattr('aivm.machine_store.DEFAULT_MACHINE_STORE_ROOT', shared)
+    assert fresh_implicit_machine_store_choice_required()
+
+    assert ConfigLintCLI.main(argv=False, yes=True) == 2
+
+    assert not shared.exists()
+    assert fresh_implicit_machine_store_choice_required()
+    assert 'Config store not found:' in capsys.readouterr().err
+
+
+def test_config_lint_existing_split_store_without_root_is_readonly(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = tmp_path / 'config.toml'
+    defaults = tmp_path / 'defaults.toml'
+    defaults.write_text('schema_version = 9\nstore_kind = "machine"\n')
+    before = set(tmp_path.iterdir())
+
+    rc = ConfigLintCLI.main(argv=False, config=str(root), yes=True)
+
+    assert rc == 0
+    assert 'Config lint passed' in capsys.readouterr().out
+    assert not root.exists()
+    assert set(tmp_path.iterdir()) == before
+
+
 def test_config_lint_cli_passes_for_clean_store(tmp_path: Path) -> None:
     fpath = tmp_path / 'config.toml'
     fpath.write_text(

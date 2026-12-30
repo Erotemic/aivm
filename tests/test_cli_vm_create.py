@@ -12,6 +12,8 @@ from pytest import MonkeyPatch
 from aivm.cli import AgentVMModalCLI
 from aivm.cli.vm_lifecycle import VMCreateCLI, VMDeleteCLI
 from aivm.config import AgentVMConfig
+from aivm.errors import AIVMError
+from aivm.host import HostCapability
 from aivm.config_store import (
     Store,
     find_network,
@@ -44,12 +46,10 @@ class CreateOpsStub:
 def stub_create_ops(monkeypatch: MonkeyPatch, tmp_path: Path) -> CreateOpsStub:
     """Stub the create pipeline down to store bookkeeping.
 
-    Installs the seven seams that every ``vm create`` test otherwise
-    re-patches by hand: the config-path resolver plus the six
-    ``create_ops`` side effects (network/firewall/VM provisioning, the
-    host-dep install, and the two resource-check probes).  Returns a
-    handle whose ``cfg_path`` is the store the CLI reads and whose
-    ``override`` swaps any individual seam.
+    Stubs network/firewall/VM provisioning, the libvirt presence probe,
+    host prerequisites, and resource checks. Returns a handle whose
+    ``cfg_path`` is the store the CLI reads and whose ``override`` can
+    replace any individual seam.
     """
     cfg_path = tmp_path / 'config.toml'
     monkeypatch.setattr(
@@ -64,6 +64,7 @@ def stub_create_ops(monkeypatch: MonkeyPatch, tmp_path: Path) -> CreateOpsStub:
             'apply_firewall': noop,
             'create_or_start_vm': noop,
             'ensure_host_capability': noop,
+            'domain_is_defined': returns(False),
             'vm_resource_warning_lines': returns([]),
             'vm_resource_impossible_lines': returns([]),
         },
@@ -141,6 +142,9 @@ def test_vm_create_reviewed_config_uses_concise_confirmation(
     monkeypatch.setattr(
         'aivm.vm.create_ops.ensure_host_capability',
         lambda *args, **kwargs: None,
+    )
+    monkeypatch.setattr(
+        'aivm.vm.create_ops.domain_is_defined', lambda _name: False
     )
     monkeypatch.setattr(
         'aivm.vm.create_ops.vm_resource_warning_lines', lambda cfg: []
@@ -586,3 +590,116 @@ def test_vm_create_initial_persistent_share_uses_final_vm_name(
         base_dir / 'fresh-vm' / 'persistent-root'
     )
     assert kwargs['share_tag'] == 'aivm-persistent-root'
+
+@pytest.mark.parametrize('force', [False, True])
+def test_vm_create_refuses_unmanaged_libvirt_name_before_mutation(
+    stub_create_ops: CreateOpsStub, force: bool
+) -> None:
+    """Even --force cannot adopt a libvirt domain missing from this store."""
+    cfg_path = stub_create_ops.cfg_path
+    defaults = AgentVMConfig()
+    defaults.vm.name = 'foreign-vm'
+    write_store(cfg_path, defaults=defaults)
+    original_store = cfg_path.read_bytes()
+
+    inspected: list[str] = []
+    mutations: list[str] = []
+    capabilities: list[object] = []
+    stub_create_ops.override(
+        domain_is_defined=lambda name: inspected.append(name) or True,
+        ensure_host_capability=(
+            lambda capability, **kwargs: capabilities.append(capability)
+        ),
+        ensure_network=lambda *a, **k: mutations.append('network'),
+        apply_firewall=lambda *a, **k: mutations.append('firewall'),
+        _ensure_initial_share_source_for_create=(
+            lambda *a, **k: mutations.append('share')
+        ),
+        create_or_start_vm=lambda *a, **k: mutations.append('vm'),
+        stamp_domain_authority=lambda *a, **k: mutations.append('authority'),
+    )
+    with pytest.raises(AIVMError, match=r'unmanaged domain.*--force'):
+        VMCreateCLI.main(
+            argv=False,
+            config=str(cfg_path),
+            vm='foreign-vm',
+            yes=True,
+            force=force,
+        )
+
+    assert inspected == ['foreign-vm']
+    assert capabilities == [HostCapability.LIBVIRT_CLIENT]
+    assert mutations == []
+    assert cfg_path.read_bytes() == original_store
+
+
+def test_vm_create_fails_closed_when_libvirt_inspection_fails(
+    stub_create_ops: CreateOpsStub,
+) -> None:
+    """A failed domain query is not interpreted as an absent domain."""
+    cfg_path = stub_create_ops.cfg_path
+    write_store(cfg_path, defaults=AgentVMConfig())
+    original_store = cfg_path.read_bytes()
+    mutations: list[str] = []
+
+    def failed_inspection(_name: str) -> bool:
+        raise AIVMError('libvirt inspection denied')
+
+    stub_create_ops.override(
+        domain_is_defined=failed_inspection,
+        ensure_network=lambda *a, **k: mutations.append('network'),
+        apply_firewall=lambda *a, **k: mutations.append('firewall'),
+        create_or_start_vm=lambda *a, **k: mutations.append('vm'),
+    )
+    with pytest.raises(AIVMError, match='inspection denied'):
+        VMCreateCLI.main(argv=False, config=str(cfg_path), yes=True)
+    assert mutations == []
+    assert cfg_path.read_bytes() == original_store
+
+
+def test_vm_create_force_allows_recreating_recorded_domain(
+    stub_create_ops: CreateOpsStub,
+) -> None:
+    """Managed --force retains the existing recreation path."""
+    cfg_path = stub_create_ops.cfg_path
+    defaults = AgentVMConfig()
+    defaults.vm.name = 'template'
+    recorded = AgentVMConfig()
+    recorded.vm.name = 'managed-vm'
+    write_store(cfg_path, recorded, defaults=defaults)
+
+    calls: list[dict[str, object]] = []
+    stub_create_ops.override(
+        domain_is_defined=lambda _name: pytest.fail(
+            'managed recreation must not be mistaken for foreign adoption'
+        ),
+        create_or_start_vm=lambda _cfg, **kwargs: calls.append(kwargs),
+    )
+    rc = VMCreateCLI.main(
+        argv=False,
+        config=str(cfg_path),
+        vm='managed-vm',
+        yes=True,
+        force=True,
+    )
+    assert rc == 0
+    assert len(calls) == 1
+    assert calls[0]['recreate'] is True
+
+
+def test_vm_create_dry_run_does_not_probe_libvirt(
+    stub_create_ops: CreateOpsStub,
+) -> None:
+    """The real-execution collision check must not undermine dry-run purity."""
+    cfg_path = stub_create_ops.cfg_path
+    write_store(cfg_path, defaults=AgentVMConfig())
+    original_store = cfg_path.read_bytes()
+    stub_create_ops.override(
+        domain_is_defined=lambda _name: pytest.fail(
+            'dry-run must not perform live libvirt queries'
+        )
+    )
+    assert VMCreateCLI.main(
+        argv=False, config=str(cfg_path), yes=True, dry_run=True
+    ) == 0
+    assert cfg_path.read_bytes() == original_store

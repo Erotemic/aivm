@@ -2,6 +2,12 @@
 
 Updated: 2026-07-16
 
+> **Archived roadmap snapshot:** Its statement that "this directory contains
+> active" designs described the former `dev/design/future` layout. The
+> current source of truth for active planning is
+> [the planning index](../planning/README.md). Original status and priority
+> descriptions below are preserved as July 2026 evidence.
+
 This directory contains active forward-looking design documents. Completed,
 removed, and superseded implementation plans belong in git history rather than
 this index.
@@ -10,10 +16,10 @@ this index.
 
 | # | Effort | Doc | Status |
 |---|--------|-----|--------|
-| 1 | Externally-managed virtiofsd backend | [external-virtiofsd.md](external-virtiofsd.md) | Designed; not started |
-| 2 | Egress allowlist networking | [egress-allowlist.md](egress-allowlist.md) | Designed; not started |
-| 3 | Snapshots, rollback, ephemeral clones | [snapshots-and-clones.md](snapshots-and-clones.md) | Designed; not started |
-| 4 | E2E suites in CI | [ci-e2e.md](ci-e2e.md) | Designed; not started |
+| 1 | Externally-managed virtiofsd backend | [external-virtiofsd.md](../planning/external-virtiofsd.md) | Designed; not started |
+| 2 | Egress allowlist networking | [egress-allowlist.md](../planning/egress-allowlist.md) | Designed; not started |
+| 3 | Snapshots, rollback, ephemeral clones | [snapshots-and-clones.md](../planning/snapshots-and-clones.md) | Designed; not started |
+| 4 | E2E suites in CI | [ci-e2e.md](../planning/ci-e2e.md) | Designed; not started |
 
 The external virtiofsd and E2E efforts should ideally advance together because
 share-backend changes need lifecycle coverage on a real libvirt host. Egress
@@ -21,10 +27,10 @@ policy and snapshots are independent of those efforts and of each other.
 
 ## Supporting design notes
 
-- [flexible-folder-sharing.md](flexible-folder-sharing.md) documents the current
+- [flexible-folder-sharing.md](flexible-folder-sharing-v0.4.md) documents the current
   attachment backends, device-slot scaling, and the unresolved long-lived
   virtiofs file-descriptor problem.
-- [guest-os-abstraction.md](guest-os-abstraction.md) — **Brainstorm; not
+- [guest-os-abstraction.md](../planning/candidate_ideas/guest-os-abstraction.md) — **Brainstorm; not
   designed, not started.** A guest-OS seam so aivm can boot something other
   than Ubuntu 24.04, with NixOS as the deliberately-hostile second profile.
   Records a research session: NixOS *does* support the NoCloud seed-ISO path

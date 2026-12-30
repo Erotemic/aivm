@@ -18,7 +18,7 @@ from .models import (
     Store,
     VMEntry,
 )
-from .parse import _norm_dir
+from .parse import _lexical_dir
 
 
 def find_vm(reg: Store, vm_name: str) -> VMEntry | None:
@@ -251,7 +251,7 @@ def _attachment_path_matches(
     canonicalization is only an additional strategy when both objects still
     exist; disappearance of the source must never make detach impossible.
     """
-    norm = _norm_dir(host_path)
+    norm = _lexical_dir(host_path)
     exact = [item for item in candidates if item.host_path == norm]
     aliases = [
         item

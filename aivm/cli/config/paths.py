@@ -9,9 +9,11 @@ import kwconf
 
 from ...config import AgentVMConfig
 from ...config_store import (
+    ConfigProblem,
     app_data_dir,
+    diagnose_config_document,
+    find_network,
     find_vm,
-    load_config_document,
     materialize_vm_cfg,
     require_vm,
     split_fragment_paths,
@@ -23,6 +25,7 @@ from ...persistent_replay import PERSISTENT_ATTACHMENT_HOST_MANIFEST_NAME
 from ...scoped_store import load_scope_profile, resolve_store_scope
 from ...vm.paths import _paths as _vm_runtime_paths
 from .._common import _BaseCommand
+from .editor import print_config_problems
 
 
 class ConfigPathsCLI(_BaseCommand):
@@ -55,8 +58,19 @@ class ConfigPathsCLI(_BaseCommand):
         args = cls.cli(argv=argv, data=kwargs)
         scope = resolve_store_scope(args.config)
         root = scope.store_path
-        loaded = load_config_document(root)
-        profile = load_scope_profile(scope) if scope.is_machine else None
+        # Locating the files is what a user needs when the store is broken.
+        loaded = diagnose_config_document(root)
+        problems = list(loaded.problems)
+        profile = None
+        if scope.is_machine:
+            try:
+                profile = load_scope_profile(scope)
+            except (ValueError, TypeError) as ex:
+                problems.append(ConfigProblem(scope.profile_path, str(ex)))
+        print_config_problems(problems)
+        if scope.is_machine:
+            # An unreadable root file cannot say so itself.
+            loaded.store.store_kind = 'machine'
         active_vm = (
             profile.active_vm if profile is not None else loaded.store.active_vm
         )
@@ -200,12 +214,17 @@ def _print_config_paths(
                     _vm_config_source(root, loaded, vm.name),
                     kind='file',
                 )
-        else:
+        elif not loaded.problems:
             _print_path('vms_dir', cfg_dir / 'vms', kind='dir')
+        for path in sorted(
+            {item.path for item in loaded.problems if item.path is not None}
+        ):
+            _print_path('invalid', path, kind='file')
     if target == 'vm':
         if not vm_name:
             raise AIVMError('No VM specified and active_vm is unset.')
-        require_vm(loaded.store, vm_name)
+        if vm_name not in loaded.vm_sources:
+            require_vm(loaded.store, vm_name)
         _print_path(
             f'vm:{vm_name}',
             _vm_config_source(root, loaded, vm_name),
@@ -257,7 +276,15 @@ def _print_libvirt_paths(
     for name in names:
         if not name:
             continue
-        if find_vm(loaded.store, name) is None:
+        record = find_vm(loaded.store, name)
+        if loaded.problems and (
+            record is None
+            or find_network(loaded.store, record.network_name) is None
+        ):
+            # Its settings, or its network's, are in an invalid file.
+            print(f'libvirt.vm:{name}: unknown (invalid config)')
+            continue
+        if record is None:
             if target == 'vm':
                 require_vm(loaded.store, name)
             continue

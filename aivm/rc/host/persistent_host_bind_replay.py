@@ -145,12 +145,24 @@ def open_approved_source(record: Record) -> int:
         )
     return source_fd
 
+def mount_id(fd: int) -> int:
+    # Linux reports the exact mount containing this held object, including
+    # same-filesystem binds and binds whose source has since been unlinked.
+    # Do not ask a pathname utility to canonicalize a procfs magic link.
+    with open(f"/proc/self/fdinfo/{fd}", encoding="ascii") as info:
+        for line in info:
+            key, _, value = line.partition(":")
+            if key == "mnt_id":
+                return int(value.strip())
+    raise RuntimeError(f"kernel mount identity unavailable for fd {fd}")
+
+
 def is_mountpoint_fd(fd: int) -> bool:
-    return run(
-        ["mountpoint", "-q", fd_path(fd)],
-        check=False,
-        pass_fds=(fd,),
-    ).returncode == 0
+    parent_fd = os.open("..", DIRECTORY_FLAGS, dir_fd=fd)
+    try:
+        return mount_id(fd) != mount_id(parent_fd)
+    finally:
+        os.close(parent_fd)
 
 def same_tree_fds(left_fd: int, right_fd: int) -> bool:
     left = os.fstat(left_fd)
@@ -162,11 +174,14 @@ def child_fd_path(parent_fd: int, name: object) -> str:
     return f"{fd_path(parent_fd)}/{token}"
 
 def is_mountpoint_child(parent_fd: int, name: object) -> bool:
-    return run(
-        ["mountpoint", "-q", child_fd_path(parent_fd, name)],
-        check=False,
-        pass_fds=(parent_fd,),
-    ).returncode == 0
+    try:
+        child_fd = open_child_directory(parent_fd, name)
+    except FileNotFoundError:
+        return False
+    try:
+        return mount_id(child_fd) != mount_id(parent_fd)
+    finally:
+        os.close(child_fd)
 
 def unmount_child(parent_fd: int, name: object) -> None:
     # Holding an O_PATH descriptor for the mountpoint itself can make
@@ -181,9 +196,14 @@ def unmount_child(parent_fd: int, name: object) -> None:
         capture=True,
         pass_fds=(parent_fd,),
     )
-    if result.returncode == 0 or not is_mountpoint_child(parent_fd, name):
+    if not is_mountpoint_child(parent_fd, name):
         return
     detail = (result.stderr or result.stdout or "").strip()
+    if result.returncode == 0:
+        raise RuntimeError(
+            f"persistent host bind {name} is still mounted after umount; "
+            "another mount may be stacked at this token"
+        )
     if "busy" in detail.lower():
         lazy = run(
             ["umount", "--lazy", target],
@@ -191,8 +211,12 @@ def unmount_child(parent_fd: int, name: object) -> None:
             capture=True,
             pass_fds=(parent_fd,),
         )
-        if lazy.returncode == 0 or not is_mountpoint_child(parent_fd, name):
+        if not is_mountpoint_child(parent_fd, name):
             return
+        if lazy.returncode == 0:
+            raise RuntimeError(
+                f"persistent host bind {name} is still mounted after lazy detach"
+            )
         lazy_detail = (lazy.stderr or lazy.stdout or "").strip()
         if lazy_detail:
             detail = f"{detail}; lazy detach also failed: {lazy_detail}"
@@ -200,14 +224,7 @@ def unmount_child(parent_fd: int, name: object) -> None:
 
 def access_matches_fd(target_fd: int, raw_access: object) -> bool:
     desired = "ro" if str(raw_access or "").strip() == "ro" else "rw"
-    result = run(
-        ["findmnt", "-n", "-o", "OPTIONS", "--mountpoint", fd_path(target_fd)],
-        check=False,
-        capture=True,
-        pass_fds=(target_fd,),
-    )
-    options = {item.strip() for item in (result.stdout or "").split(",")}
-    return desired in options
+    return bool(os.fstatvfs(target_fd).f_flag & os.ST_RDONLY) == (desired == "ro")
 
 def enforce_access_fd(target_fd: int, raw_access: object) -> None:
     desired = "ro" if str(raw_access or "").strip() == "ro" else "rw"
@@ -225,14 +242,15 @@ def ensure_record(
         return
     token = validate_token(record.get("shared_root_token"))
     source_fd = open_approved_source(record)
-    target_fd = open_child_directory(export_root_fd, token, create=True)
+    target_fd = -1
     try:
+        target_fd = open_child_directory(export_root_fd, token, create=True)
         if is_mountpoint_fd(target_fd) and same_tree_fds(source_fd, target_fd):
             if preserve_live_binds and not access_matches_fd(
                 target_fd, record.get("access")
             ):
                 raise LiveBindConflictError(
-                    f"live persistent host bind for {{token}} has different access; "
+                    f"live persistent host bind for {token} has different access; "
                     "foreground session preparation leaves live binds untouched"
                 )
             enforce_access_fd(target_fd, record.get("access"))
@@ -240,7 +258,7 @@ def ensure_record(
         if is_mountpoint_fd(target_fd):
             if preserve_live_binds:
                 raise LiveBindConflictError(
-                    f"live persistent host bind for {{token}} points at a different directory; "
+                    f"live persistent host bind for {token} points at a different directory; "
                     "foreground session preparation leaves live binds untouched"
                 )
             os.close(target_fd)
@@ -373,7 +391,6 @@ def main(argv: Sequence[str] = ()) -> int:
         for record in records:
             if not isinstance(record, dict):
                 raise RuntimeError("host replay manifest contains a non-object record")
-            token = validate_token(record.get("shared_root_token"))
             if args.only_guest_dst:
                 guest_dst = str(record.get("guest_dst") or "").strip()
                 if guest_dst != args.only_guest_dst:
@@ -381,10 +398,11 @@ def main(argv: Sequence[str] = ()) -> int:
                 scoped_matches += 1
                 if scoped_matches > 1:
                     raise RuntimeError(
-                        f"multiple persistent attachment records target scoped guest destination {{args.only_guest_dst}}"
+                        f"multiple persistent attachment records target scoped guest destination {args.only_guest_dst}"
                     )
+            token = validate_token(record.get("shared_root_token"))
             if not bool(record.get("enabled", True)):
-                if args.only_guest_dst and not args.preserve_live_binds:
+                if not args.preserve_live_binds:
                     quarantine_unavailable_token(export_root_fd, token)
                 continue
             try:
@@ -414,7 +432,7 @@ def main(argv: Sequence[str] = ()) -> int:
             desired_tokens.add(token)
         if args.only_guest_dst and scoped_matches == 0:
             raise RuntimeError(
-                f"persistent attachment record not found for scoped guest destination {{args.only_guest_dst}}"
+                f"persistent attachment record not found for scoped guest destination {args.only_guest_dst}"
             )
         if args.prune_stale:
             prune_stale_mounts(export_root_fd, desired_tokens)

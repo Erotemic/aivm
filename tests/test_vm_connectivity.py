@@ -181,10 +181,15 @@ def test_wait_for_ssh_fails_fast_on_host_key_mismatch(
 
     monkeypatch.setattr('aivm.vm.lifecycle.CommandManager.run', fake_run_cmd)
 
-    with pytest.raises(RuntimeError, match='SSH host key mismatch'):
+    with pytest.raises(RuntimeError, match='SSH host key mismatch') as exc:
         wait_for_ssh(cfg, '10.77.0.195', timeout_s=60, dry_run=False)
 
     assert calls['n'] == 1
+    message = str(exc.value)
+    assert 'Independently verify' in message
+    assert 'ssh-keygen -F 10.77.0.195' in message
+    assert 'ssh-keygen -R' not in message
+    assert 'known_hosts -R' not in message
 
 
 def test_wait_for_ssh_retries_transient_startup_errors(
