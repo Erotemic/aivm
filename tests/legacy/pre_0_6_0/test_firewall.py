@@ -17,7 +17,7 @@ def test_apply_firewall_cleans_up_the_pre_upgrade_table(
     Older aivm installed rules under cfg.firewall.table directly; the
     namespaced table now sits alongside it, and a leftover legacy table
     keeps dropping traffic (making allowlist edits look ineffective).
-    Apply deletes both the current derived table and the legacy name.
+    Apply deletes the legacy name; the load itself replaces the current one.
     """
     from aivm.firewall import effective_firewall_table
 
@@ -40,7 +40,7 @@ def test_apply_firewall_cleans_up_the_pre_upgrade_table(
     deleted = [
         c[0][4] for c in calls if c[0][:4] == ['nft', 'delete', 'table', 'inet']
     ]
-    assert deleted == [effective_firewall_table(cfg), 'aivm_sandbox']
+    assert deleted == ['aivm_sandbox']
     # The freshly loaded ruleset must target only the namespaced table.
     load = next(c for c in calls if c[0] == ['nft', '-f', '-'])
     script = load[1]['input']

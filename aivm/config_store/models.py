@@ -128,12 +128,16 @@ class PrincipalEntry:
 # store may be edited by several aivm versions; parse refuses machine
 # documents newer than this so an older build cannot silently re-render the
 # store and drop fields a newer principal wrote.
-STORE_SCHEMA_VERSION = 15
+STORE_SCHEMA_VERSION = 16
 
 # Records on a renamed VM keep the credential ids they were created with.
 # Builds before this schema recompute ids from the VM name and would report
 # the store as corrupt instead of asking for an upgrade.
 STABLE_CREDENTIAL_ID_SCHEMA_VERSION = 15
+
+# A build that does not know ``firewall.wan_blocked`` would ignore it and load
+# rules that reopen the WAN, so it must refuse the shared store instead.
+WAN_BLOCKED_SCHEMA_VERSION = 16
 
 
 @compatibility_surface

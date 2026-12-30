@@ -279,7 +279,7 @@ def test_firewall_status_uses_readonly_step(
     ]
 
 
-def test_apply_firewall_runs_delete_then_apply(
+def test_apply_firewall_replaces_table_in_one_transaction(
     monkeypatch: MonkeyPatch,
 ) -> None:
     cfg = AgentVMConfig()
@@ -295,9 +295,16 @@ def test_apply_firewall_runs_delete_then_apply(
         lambda cmd, **kwargs: calls.append((cmd, kwargs)) or FakeProc(),
     )
     apply_firewall(cfg, dry_run=False)
-    assert calls[0][0][:4] == ['nft', 'delete', 'table', 'inet']
-    assert calls[1][0][:4] == ['nft', 'delete', 'table', 'inet']
-    assert calls[2][0] == ['nft', '-f', '-']
+    # A separate delete would leave the bridge unfiltered until the load.
+    assert calls[0][0] == ['nft', '-f', '-']
+    table = effective_firewall_table(cfg)
+    assert calls[0][1]['input'].lstrip().startswith(
+        f'table inet {table}\ndelete table inet {table}\ntable inet {table} {{'
+    )
+    # Only the pre-0.6 table still needs a command of its own.
+    assert [c[0] for c in calls[1:]] == [
+        ['nft', 'delete', 'table', 'inet', cfg.firewall.table]
+    ]
 
 
 def test_firewall_tables_are_isolated_per_network() -> None:
@@ -372,7 +379,7 @@ def test_unverifiable_firewall_is_not_treated_as_a_missing_one(
     assert not rec.ran('nft', 'delete')
     joined = '\n'.join(warnings)
     assert 'UNVERIFIED' in joined
-    assert 'sudo aivm firewall apply' in joined
+    assert 'aivm host fw apply' in joined
 
 
 def test_unverifiable_firewall_never_blocks_the_caller(

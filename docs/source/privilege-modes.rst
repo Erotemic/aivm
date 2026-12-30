@@ -70,6 +70,10 @@ The rules themselves are verified before a guest can use the bridge --- on
 table lives only in the live kernel ruleset and a host reboot removes it while
 the VM definition survives. Pass ``--no-ensure_firewall`` to skip the check.
 
+``aivm host net wan down`` is the exception to all of this. While it is in
+force, a block that cannot be confirmed stops the VM from starting, and
+``--no-ensure_firewall`` has no effect.
+
 What appears in the log
 -----------------------
 

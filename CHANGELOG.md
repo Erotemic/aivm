@@ -4,6 +4,20 @@ We aim to adhere to [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ## Version 0.6.3 - Unreleased
 
+### Turning internet access off
+* Add `aivm host net wan down|up|status`. `down` cuts internet access and DNS
+  for every VM on a network, including connections already open, and keeps SSH
+  and shared folders working. Firewall exceptions for host and LAN services
+  stay open and are listed.
+* Keep the WAN down across host reboots and later firewall updates. A VM on
+  that network does not start or restart unless the block can be confirmed,
+  even with `--no-ensure_firewall`. Using `wan down` moves the store to schema
+  16, which older builds refuse with a request to upgrade.
+* Replace firewall rules in one nftables transaction. Rules were previously
+  deleted and then reloaded, which left the VM unfiltered in between, or
+  indefinitely if the reload failed.
+* Name the real command, `aivm host fw`, in firewall warnings.
+
 ### Invalid config recovery
 * Keep `aivm config edit|paths|show|lint`, `aivm vm edit` and `aivm status`
   working when a store file is invalid. They name the bad file, still show the

@@ -30,6 +30,20 @@ log = logger
 
 _FIREWALL_POLICY_VERSION = 3
 _FIREWALL_POLICY_COMMENT_PREFIX = 'aivm-policy-sha256:'
+_WAN_BLOCK_COMMENT = 'aivm-wan-down'
+
+# While the WAN is down, exceptions survive only for destinations in these
+# ranges. Deliberately not ``block_cidrs``: users may add public ranges there,
+# and an allowed port applies to everything on that list.
+_LOCAL_CIDRS = (
+    '10.0.0.0/8',
+    '100.64.0.0/10',
+    '127.0.0.0/8',
+    '169.254.0.0/16',
+    '172.16.0.0/12',
+    '192.168.0.0/16',
+)
+_DNS_PORT = 53
 
 
 @dataclass(frozen=True)
@@ -41,6 +55,7 @@ class FirewallLiveState:
     gateway: str
     tcp_ports: tuple[int, ...] = ()
     policy_fingerprint: str | None = None
+    wan_blocked: bool = False
 
 
 def effective_firewall_table(cfg: AgentVMConfig) -> str:
@@ -140,6 +155,34 @@ def _normalize_tcp_endpoints(
     return out
 
 
+def effective_allow_ports(cfg: AgentVMConfig) -> tuple[list[int], list[int]]:
+    """Return the (tcp, udp) port exceptions the current WAN state permits.
+
+    DNS is withheld while the WAN is down: a resolver forwards queries to the
+    internet, so reaching one is enough to carry data out.
+    """
+    tcp = _normalize_port_list(cfg.firewall.allow_tcp_ports)
+    udp = _normalize_port_list(cfg.firewall.allow_udp_ports)
+    if cfg.firewall.wan_blocked:
+        tcp = [port for port in tcp if port != _DNS_PORT]
+        udp = [port for port in udp if port != _DNS_PORT]
+    return tcp, udp
+
+
+def effective_allow_tcp_endpoints(cfg: AgentVMConfig) -> list[tuple[str, int]]:
+    """Return the endpoint exceptions the current WAN state permits."""
+    endpoints = _normalize_tcp_endpoints(cfg.firewall.allow_tcp_endpoints)
+    if not cfg.firewall.wan_blocked:
+        return endpoints
+    local = [ipaddress.ip_network(cidr) for cidr in _LOCAL_CIDRS]
+    return [
+        (address, port)
+        for address, port in endpoints
+        if port != _DNS_PORT
+        and any(ipaddress.ip_address(address) in net for net in local)
+    ]
+
+
 def _normalized_block_cidrs(cfg: AgentVMConfig) -> list[str]:
     """Return the configured block list with whitespace/duplicates removed."""
     raw_blocks = list(cfg.firewall.block_cidrs) + list(
@@ -165,7 +208,7 @@ def _firewall_policy_fingerprint(
     config is unchanged.  That lets ``aivm vm update`` repair an existing
     table after an AIVM upgrade instead of only noticing port-list changes.
     """
-    payload = {
+    payload: dict[str, object] = {
         'version': _FIREWALL_POLICY_VERSION,
         'bridge': bridge,
         'gateway': gateway,
@@ -183,6 +226,10 @@ def _firewall_policy_fingerprint(
             cfg.firewall.allow_udp_ports
         ),
     }
+    # Added only when set, so existing tables do not report drift merely
+    # because this build knows about the option.
+    if cfg.firewall.wan_blocked:
+        payload['wan_blocked'] = True
     encoded = json.dumps(
         payload, sort_keys=True, separators=(',', ':'), ensure_ascii=True
     ).encode('utf-8')
@@ -259,12 +306,10 @@ def _nft_script(cfg: AgentVMConfig, *, inspect_live: bool = True) -> str:
     else:
         br, gw = cfg.network.bridge, cfg.network.gateway_ip
     blocks2 = _normalized_block_cidrs(cfg)
-    block_set = ', '.join(blocks2)
-    allow_tcp = _normalize_port_list(cfg.firewall.allow_tcp_ports)
-    allow_tcp_endpoints = _normalize_tcp_endpoints(
-        cfg.firewall.allow_tcp_endpoints
-    )
-    allow_udp = _normalize_port_list(cfg.firewall.allow_udp_ports)
+    wan_blocked = cfg.firewall.wan_blocked
+    block_set = ', '.join(_LOCAL_CIDRS if wan_blocked else blocks2)
+    allow_tcp, allow_udp = effective_allow_ports(cfg)
+    allow_tcp_endpoints = effective_allow_tcp_endpoints(cfg)
     policy_fingerprint = _firewall_policy_fingerprint(
         cfg, bridge=br, gateway=gw
     )
@@ -305,7 +350,35 @@ def _nft_script(cfg: AgentVMConfig, *, inspect_live: bool = True) -> str:
         host_allow = host_allow + '\n'
     if blocked_allow:
         blocked_allow = blocked_allow + '\n'
+    # Declaring the table makes the delete valid when none exists. nft commits
+    # the whole file as one transaction, so traffic never sees a moment with
+    # no rules, and a rejected script leaves the old rules in force.
+    replace = f'table inet {table}\ndelete table inet {table}'
+    if wan_blocked:
+        # Unlike the normal policy, established connections get no blanket
+        # pass: that is what cuts sessions already open to the internet. Only
+        # replies to connections the *host* opened (SSH) are accepted.
+        return f"""
+{replace}
+table inet {table} {{
+  chain input {{
+    type filter hook input priority 0; policy accept;
+    iifname "{br}" counter comment "{policy_comment}"
+    iifname "{br}" ct direction reply ct state established,related accept
+    # Keep the DHCP lease alive, or the guest loses the address SSH uses.
+    iifname "{br}" udp dport {{67,68}} accept
+    iifname "{br}" ip daddr {gw} icmp type echo-request accept
+{host_allow}    # Everything else is denied, including DNS through the host.
+    iifname "{br}" drop
+  }}
+  chain forward {{
+    type filter hook forward priority 0; policy accept;
+{blocked_allow}    iifname "{br}" drop comment "{_WAN_BLOCK_COMMENT}"
+  }}
+}}
+"""
     return f"""
+{replace}
 table inet {table} {{
   chain input {{
     type filter hook input priority 0; policy accept;
@@ -334,6 +407,7 @@ table inet {table} {{
 
 def apply_firewall(cfg: AgentVMConfig, *, dry_run: bool = False) -> None:
     log.debug('Applying nftables firewall rules')
+    _reject_wan_block_without_firewall(cfg)
     if not cfg.firewall.enabled:
         log.info('Firewall disabled in config; skipping.')
         return
@@ -347,14 +421,6 @@ def apply_firewall(cfg: AgentVMConfig, *, dry_run: bool = False) -> None:
     script = _nft_script(cfg, inspect_live=not dry_run)
     table = effective_firewall_table(cfg)
     mgr = CommandManager.current()
-    delete_request = mgr.request(
-        ['nft', 'delete', 'table', 'inet', table],
-        sudo=True,
-        role='modify',
-        check=False,
-        capture=True,
-        summary=f'Remove previous nftables table inet {table} if present',
-    )
     legacy = table_to_remove(cfg, current_table=table)
     legacy_request = (
         mgr.request(
@@ -382,13 +448,12 @@ def apply_firewall(cfg: AgentVMConfig, *, dry_run: bool = False) -> None:
         check=True,
         capture=True,
         input_text=script,
-        summary=f'Load rendered nftables rules into inet {table}',
+        summary=f'Atomically replace nftables rules in inet {table}',
     )
     if dry_run:
-        delete_request.preview()
+        load_request.preview()
         if legacy_request is not None:
             legacy_request.preview()
-        load_request.preview()
         return
     with mgr.intent(
         f'Apply firewall table {table}',
@@ -401,19 +466,89 @@ def apply_firewall(cfg: AgentVMConfig, *, dry_run: bool = False) -> None:
         with mgr.step(
             'Replace nftables rules for managed VM bridge',
             why=(
-                'Clear the previous managed nftables table if present, then '
-                'load the freshly rendered ruleset.'
+                'Swap in the freshly rendered ruleset in one nftables '
+                'transaction, so the bridge is never left unfiltered.'
             ),
             approval_scope=f'firewall:{table}',
         ):
-            delete_request.submit()
+            load_request.submit()
             if legacy_request is not None:
                 legacy_request.submit()
-            load_request.submit()
     log.info('Firewall rules applied (table=inet {}).', table)
 
 
-def ensure_firewall_ready(cfg: AgentVMConfig, *, dry_run: bool = False) -> None:
+def _reject_wan_block_without_firewall(cfg: AgentVMConfig) -> None:
+    """Refuse a config that asks for a WAN block nothing would enforce."""
+    if cfg.firewall.wan_blocked and not cfg.firewall.enabled:
+        raise AIVMError(
+            f'WAN is set to down for network {cfg.network.name!r}, but its '
+            'managed firewall is disabled, so nothing enforces that. Set '
+            'firewall.enabled = true, or run '
+            f'`aivm host net wan up {cfg.network.name}`.'
+        )
+
+
+def probe_wan_block(
+    cfg: AgentVMConfig, *, use_sudo: bool
+) -> tuple[bool | None, str]:
+    """Check the live rules for the WAN block that ``cfg`` describes.
+
+    Returns True when the live table is exactly the policy this build renders,
+    False when it is known not to be, and None when it could not be read.
+    """
+    state, error = read_firewall_live_state(cfg, use_sudo=use_sudo)
+    if state is None:
+        return None, error
+    if not state.present:
+        return False, 'the managed firewall table is missing'
+    if not state.wan_blocked:
+        return False, 'the live firewall rules allow WAN traffic'
+    expected = _firewall_policy_fingerprint(
+        cfg, bridge=state.bridge, gateway=state.gateway
+    )
+    if state.policy_fingerprint != expected:
+        return False, 'the live firewall rules do not match the saved policy'
+    return True, 'live nftables rules block WAN traffic'
+
+
+def _ensure_wan_blocked(cfg: AgentVMConfig, *, dry_run: bool) -> None:
+    """Confirm the WAN block before a guest runs, or refuse to run it.
+
+    The opposite of the ordinary firewall check, which warns and continues.
+    Someone who ran ``wan down`` is relying on it, so "could not check" has to
+    stop the guest rather than let it start with internet access.
+    """
+    _reject_wan_block_without_firewall(cfg)
+    table = effective_firewall_table(cfg)
+    if dry_run:
+        log.info('DRYRUN: would verify the WAN block in table inet {}', table)
+        return
+    cache: dict[str, bool] = (
+        CommandManager.current().probe_cache.setdefault('wan_block_ready', {})
+    )
+    if cache.get(table):
+        return
+    if sudo_allowed():
+        _note_unavoidable_firewall_sudo(table)
+    blocked, detail = probe_wan_block(cfg, use_sudo=True)
+    if blocked is False:
+        log.info('Restoring the WAN block: {}.', detail)
+        apply_firewall(cfg)
+        blocked, detail = probe_wan_block(cfg, use_sudo=True)
+    if not blocked:
+        raise AIVMError(
+            f'WAN is set to down for network {cfg.network.name!r}, but that '
+            f'could not be confirmed: {detail}. Refusing to continue, because '
+            'the VM might have internet access. Retry from an account that '
+            'can use sudo, or run '
+            f'`aivm host net wan up {cfg.network.name}` to allow WAN access.'
+        )
+    cache[table] = True
+
+
+def ensure_firewall_ready(
+    cfg: AgentVMConfig, *, dry_run: bool = False, requested: bool = True
+) -> None:
     """Verify the managed nftables table before a guest runs, and repair it.
 
     The one place that decides what to do about the sandbox firewall when a
@@ -439,7 +574,16 @@ def ensure_firewall_ready(cfg: AgentVMConfig, *, dry_run: bool = False) -> None:
     nothing wrong with it. The honest answer is to report the blind spot and
     let the guest run, which is also why this never raises: a firewall that
     cannot be checked must not be the thing that stops a user from working.
+
+    ``wan_blocked`` is the exception: see :func:`_ensure_wan_blocked`. It also
+    applies when ``requested`` is False (``--no-ensure_firewall``), which opts
+    out of the best-effort check and not out of an explicit ``wan down``.
     """
+    if cfg.firewall.wan_blocked:
+        _ensure_wan_blocked(cfg, dry_run=dry_run)
+        return
+    if not requested:
+        return
     if not cfg.firewall.enabled:
         return
     table = effective_firewall_table(cfg)
@@ -528,8 +672,8 @@ def _warn_firewall_unverified(table: str, reason: str) -> None:
         'and this run could not.'
     )
     log.warning(
-        '  A host administrator can confirm with `sudo aivm firewall status` '
-        'and install them with `sudo aivm firewall apply`.'
+        '  A host administrator can confirm with `aivm host fw status` '
+        'and install them with `aivm host fw apply`.'
     )
 
 
@@ -543,7 +687,7 @@ def _warn_firewall_missing(table: str, *, detail: str = '') -> None:
         log.warning('  Reason: {}', detail)
     log.warning(
         '  The guest is starting WITHOUT its sandbox network rules. Ask a '
-        'host administrator to run `sudo aivm firewall apply`.'
+        'host administrator to run `aivm host fw apply`.'
     )
 
 
@@ -728,6 +872,7 @@ def read_firewall_live_state(
 
     ports: set[int] = set()
     policy_fingerprint: str | None = None
+    wan_blocked = False
     nftables = data.get('nftables', [])
     if not isinstance(nftables, list):
         return None, 'Could not parse nftables JSON: nftables is not a list'
@@ -754,6 +899,15 @@ def read_firewall_live_state(
             continue
         if not any(_expr_is_iifname_match(expr, bridge) for expr in exprs):
             continue
+        # Exactly "interface match, drop": an extra match would narrow the
+        # rule, and it would no longer stop everything.
+        if (
+            comment == _WAN_BLOCK_COMMENT
+            and rule.get('chain') == 'forward'
+            and len(exprs) == 2
+            and exprs[1] == {'drop': None}
+        ):
+            wan_blocked = True
         # Gateway DNS and other infrastructure exceptions are not user
         # allow_tcp_ports entries.
         if _rule_has_ip_daddr_constraint(exprs):
@@ -783,6 +937,7 @@ def read_firewall_live_state(
             gateway=gateway,
             tcp_ports=tuple(sorted(ports)),
             policy_fingerprint=policy_fingerprint,
+            wan_blocked=wan_blocked,
         ),
         '',
     )
@@ -801,6 +956,12 @@ def read_firewall_tcp_ports(
 
 
 def remove_firewall(cfg: AgentVMConfig, *, dry_run: bool = False) -> None:
+    if cfg.firewall.wan_blocked:
+        raise AIVMError(
+            f'WAN is set to down for network {cfg.network.name!r}; removing '
+            'the firewall would restore internet access. Run '
+            f'`aivm host net wan up {cfg.network.name}` first.'
+        )
     require_sudo_allowed(
         feature='Firewall management (nftables)',
         hint=(

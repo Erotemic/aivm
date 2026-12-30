@@ -1409,6 +1409,12 @@
           "path": "aivm/cli/host_permissions.py"
         },
         {
+          "imported": "aivm.firewall",
+          "importer": "aivm.cli.net",
+          "occurrences": 1,
+          "path": "aivm/cli/net.py"
+        },
+        {
           "imported": "aivm.net",
           "importer": "aivm.cli.net",
           "occurrences": 1,

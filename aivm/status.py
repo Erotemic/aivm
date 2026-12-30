@@ -25,7 +25,7 @@ from .config_store import (
     find_principals_for_vm,
     load_store,
 )
-from .firewall import effective_firewall_table
+from .firewall import effective_firewall_table, probe_wan_block
 from .host import check_commands
 from .modes import PrivilegeMode
 from .privilege import sudo_allowed, virsh_needs_sudo
@@ -396,6 +396,22 @@ def probe_firewall(cfg: AgentVMConfig, *, use_sudo: bool) -> ProbeOutcome:
     )
 
 
+def probe_wan(cfg: AgentVMConfig, *, use_sudo: bool) -> ProbeOutcome:
+    """Check that a configured ``wan down`` is enforced by the live rules."""
+    if not cfg.firewall.enabled:
+        return ProbeOutcome(
+            False, 'set to down, but the managed firewall is disabled'
+        )
+    if not use_sudo:
+        return ProbeOutcome(
+            None, 'set to down, not verified (run status --sudo)'
+        )
+    blocked, detail = probe_wan_block(cfg, use_sudo=True)
+    if blocked is None:
+        return ProbeOutcome(None, f'set to down, not verified: {detail}')
+    return ProbeOutcome(blocked, f'set to down; {detail}')
+
+
 def _sudo_itself_failed(lowered_stderr: str) -> bool:
     """Recognize sudo declining before the wrapped program ever started.
 
@@ -688,6 +704,9 @@ def render_status(
 
     fw = probe_firewall(cfg, use_sudo=use_sudo)
     report.check(fw.ok, 'Firewall', fw.detail)
+    if cfg.firewall.wan_blocked:
+        wan = probe_wan(cfg, use_sudo=use_sudo)
+        report.check(wan.ok, 'WAN block', wan.detail)
 
     base_img = (
         Path(cfg.paths.base_dir) / cfg.vm.name / 'images' / cfg.image.cache_name

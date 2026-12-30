@@ -257,3 +257,15 @@ Updated `docs/source/design.rst` and `docs/source/workflows.rst` to remove stale
 Tradeoffs and what might break: the `_stacklevel` approach is precise but requires discipline — if someone adds an intermediate call in the chain without threading `_stacklevel + 1`, the frame attribution will be off by one. This is a reasonable tradeoff: the failure mode is merely a wrong log frame (cosmetic), not incorrect behavior, and it's the standard pattern used by Python's own `warnings.warn(stacklevel=)`.
 
 Uncertainties: the `_stacklevel` defaults assume the public methods (`submit`, `run`, `flush`, `flush_through`) are called directly from user code. If they're called from other internal helpers in the future, those helpers would need to thread `_stacklevel` too. The default of 1 means "direct caller is user code" which is correct for all current call sites.
+
+## 2026-12-30 16:08:04 -0500
+
+Added `aivm host net wan down|up|status` (model: claude-opus-5-6): cut a network's internet access while keeping host SSH, so the user can be sure nothing in a VM phones home.
+
+The state is `firewall.wan_blocked` on the network record, rendered by `_nft_script` as a variant of the managed table rather than a second table, so drift detection, `fw apply` and `vm update` all respect it without extra work. The central difference from the normal policy is that established connections get no blanket accept. Only the reply direction of host-opened connections passes, which is what cuts live sessions but spares SSH.
+
+Three decisions a maintainer might be tempted to undo. (1) `upsert_network` keeps the stored `wan_blocked` and ignores the caller's, because `vm up` saves a config it loaded minutes earlier and would silently undo a concurrent `wan down`; `set_network_wan_blocked` is the only writer. (2) `ensure_firewall_ready` normally warns and continues when it cannot check. With the WAN down it raises, and ignores `--no-ensure_firewall`: here an unverified start breaks an explicit promise. (3) `apply_firewall` now loads in one nft transaction. The former delete-then-load left the bridge unfiltered for a moment, or for good if the load failed.
+
+I tested the generated rules with real `nft` and real traffic in throwaway network namespaces: open TCP/UDP connections, DNS, IPv6, exceptions, repeated reloads under load, a rejected load, and a flushed ruleset. I have not run it on a real libvirt host with a real guest, which is the main remaining uncertainty. An e2e test would be the natural next step.
+
+Known limits, documented in `security.rst`: a VM started outside AIVM after a reboot runs before the rules return, and an already-reachable VM is not re-verified on every `aivm ssh`, because that would cost a sudo prompt each time. `wan status` answers that question.

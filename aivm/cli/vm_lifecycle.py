@@ -157,8 +157,9 @@ class VMRestartCLI(_BaseCommand):
         args = cls.cli(argv=argv, data=kwargs)
         cfg, cfg_path = load_cfg_with_path(args.config)
         announce_vm_machine_impact(cfg_path, cfg.vm.name, action='restart')
-        if args.ensure_firewall:
-            ensure_firewall_ready(cfg, dry_run=args.dry_run)
+        ensure_firewall_ready(
+            cfg, dry_run=args.dry_run, requested=args.ensure_firewall
+        )
         mgr = CommandManager.current()
         with mgr.intent(
             f'Restart VM {cfg.vm.name}',

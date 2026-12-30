@@ -57,6 +57,37 @@ References:
 * KVM escape case study (example of kernel-level breakout): `Project Zero EPYC escape (CVE-2021-29657)`_
 
 
+Turning WAN access off
+----------------------
+
+.. code-block:: bash
+
+   aivm host net wan down     # cut internet access, keep SSH
+   aivm host net wan status   # check against the live rules; exits 1 if unsure
+   aivm host net wan up       # restore
+
+``wan down`` applies to every VM on the network. The host drops all traffic it
+would route for them, including connections already open, and stops answering
+their DNS queries. SSH from the host and shared folders keep working.
+
+The state is saved. If the rules are missing after a host reboot, AIVM restores
+them before it starts a VM, and refuses to start one if it cannot confirm them.
+``--no-ensure_firewall`` does not skip this.
+
+What it does not cover:
+
+* **Host and LAN exceptions stay open.** Ports and endpoints allowed in the
+  firewall config still work for private addresses, except DNS. A proxy on one
+  of them leads back out. ``wan down`` lists them.
+* **SSH tunnels you open.** ``aivm ssh`` requests none, but ``ssh -R`` or a
+  ``RemoteForward`` in your SSH config bypasses the firewall. ``wan down`` warns
+  about the latter.
+* **Delayed effects.** A process can save data and send it after ``wan up``, or
+  write to a shared folder something the host later runs.
+* **VMs started without AIVM.** After a host reboot, a VM started by
+  ``virsh`` or libvirt autostart runs before the rules are restored.
+* **Extra network interfaces** added to the VM outside AIVM.
+
 Trust boundaries and data classification
 ----------------------------------------
 
@@ -92,6 +123,7 @@ Shared boundary (explicitly extended trust by user decision):
 Network boundary:
 
 * Guest has WAN egress by design (to support development and API access).
+  ``aivm host net wan down`` turns it off; see `Turning WAN access off`_.
 * When firewall isolation is enabled, guest access to common private/LAN ranges
   is intended to be blocked unless explicitly allowed. Prefer scoped
   ``firewall.allow_tcp_endpoints`` entries such as ``10.50.56.23:14042`` for
@@ -340,7 +372,8 @@ Current design posture
 The current ``aivm`` security posture is intentionally pragmatic:
 
 * Guest root/sudo is allowed to preserve agent functionality.
-* WAN egress is allowed to preserve LLM/API and development workflows.
+* WAN egress is allowed by default to preserve LLM/API and development
+  workflows.
 * Host-folder sharing is supported for in-place development and is therefore an
   explicit trust extension.
 * Firewall isolation is available to reduce guest access to host-local/private

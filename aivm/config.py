@@ -106,6 +106,10 @@ class FirewallConfig:
     allow_tcp_ports: list[int] = field(default_factory=list)
     allow_tcp_endpoints: list[str] = field(default_factory=list)
     allow_udp_ports: list[int] = field(default_factory=list)
+    # Emergency-stop state for ``aivm host net wan down``: guests on this
+    # network may reach only explicitly allowed host/LAN services. Persisted
+    # so a host reboot or a later policy reload cannot quietly restore WAN.
+    wan_blocked: bool = False
 
 
 @dataclass

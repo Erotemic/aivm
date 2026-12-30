@@ -292,6 +292,7 @@ explicitly mounted host paths form the trusted side of the boundary.
   guest should have internet access without reaching host/private networks.
   Inspect/apply with ``aivm host fw status`` and ``aivm host fw apply``.
   Rules live in the kernel and must be restored after host reboot.
+  To cut internet access while keeping SSH, use ``aivm host net wan down``.
 * **File shares are a deliberate trust extension.** A guest that can write a
   host project can change code and build inputs the host might later execute.
   Share the smallest necessary directory; do not attach your whole home or

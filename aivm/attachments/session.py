@@ -791,8 +791,12 @@ def _reconcile_attached_vm(
         if need_network_ensure:
             ensure_network(cfg, recreate=False, dry_run=policy.dry_run)
 
-        if policy.ensure_firewall_opt and not cached_ssh_ok:
-            ensure_firewall_ready(cfg, dry_run=policy.dry_run)
+        if not cached_ssh_ok:
+            ensure_firewall_ready(
+                cfg,
+                dry_run=policy.dry_run,
+                requested=policy.ensure_firewall_opt,
+            )
 
         recreate = False
         vm_running = vm_running_probe

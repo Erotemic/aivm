@@ -438,6 +438,14 @@ def create_vm_from_defaults(
         cfg.network = type(net.network)(**asdict(net.network))
         cfg.firewall = type(net.firewall)(**asdict(net.firewall))
         cfg.network.name = net.name
+    if cfg.firewall.wan_blocked:
+        log.warning(
+            'WAN is down for network {}: the new VM cannot download packages '
+            'during first boot or provisioning. Run `aivm host net wan up {}` '
+            'first if it needs them.',
+            cfg.network.name,
+            cfg.network.name,
+        )
 
     # A name in libvirt is not evidence that this store owns the domain.
     # In particular, --force only permits replacing a *managed* VM entry.

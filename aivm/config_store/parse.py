@@ -47,6 +47,7 @@ from ..legacy.pre_0_6_0.schema import (
 from .models import (
     DEFAULT_ATTACHMENT_MODE,
     STORE_SCHEMA_VERSION,
+    WAN_BLOCKED_SCHEMA_VERSION,
     AgentCredentialEntry,
     AttachmentEntry,
     CredentialEntry,
@@ -604,4 +605,8 @@ def parse_store_toml(text: str) -> Store:
         reg.schema_version = max(reg.schema_version, 13)
     if any(vm.cfg.vm.credential_backend != 'auto' for vm in reg.vms):
         reg.schema_version = max(reg.schema_version, 14)
+    if any(net.firewall.wan_blocked for net in reg.networks):
+        reg.schema_version = max(
+            reg.schema_version, WAN_BLOCKED_SCHEMA_VERSION
+        )
     return reg
